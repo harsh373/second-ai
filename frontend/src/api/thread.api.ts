@@ -1,0 +1,51 @@
+import { api } from './api';
+import type { NodeType } from './brain.api';
+
+export type ThreadSource = 'thread' | 'voice' | 'import';
+
+export interface ThreadRequest {
+  content: string;
+  source?: ThreadSource;
+  url?: string;
+}
+
+export type ReceiptAction = 'added' | 'updated' | 'superseded' | 'referenced' | 'analyzed';
+
+export interface ThreadReceipt {
+  id: string;
+  action: ReceiptAction;
+  nodeId: string | null;
+  node_type: NodeType | null;
+  title: string;
+  summary: string;
+  is_pinned: boolean;
+  signal_summary: string;
+  verbatim_quote: string | null;
+  source_url: string | null;
+  contradiction_gap: number | null;
+  activation_score: number | null;
+  hops_from_seed: number | null;
+  replaced?: { nodeId: string; title: string };
+}
+
+export interface WebContext {
+  url: string;
+  finalUrl: string;
+  title: string;
+}
+
+export interface ThreadResponse {
+  eventId: string;
+  assistantEventId: string;
+  reply: string;
+  priority_order?: string[];
+  pushback_question?: string | null;
+  receipts: ThreadReceipt[];
+  changes: { added: number; updated: number; superseded: number };
+  web_context?: WebContext;
+}
+
+export async function postThread(body: ThreadRequest): Promise<ThreadResponse> {
+  const { data } = await api.post<ThreadResponse>('/api/thread', body, { timeout: 90_000 });
+  return data;
+}

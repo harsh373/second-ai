@@ -1,0 +1,126 @@
+import type { Brain, BrainNode, BrainReceipt } from '../api/brain.api';
+import type { ThreadReceipt, ThreadResponse } from '../api/thread.api';
+
+export interface TurnReceipt {
+  id: string;
+  nodeId: string | null;
+  signal_summary: string;
+  verbatim_quote: string | null;
+  source_url: string | null;
+  contradiction_gap: number | null;
+  /** Only known for receipts from a fresh reply, not from history. */
+  hops_from_seed: number | null;
+  /** Pinned state when the receipt was made (fresh replies only). */
+  pinned: boolean | null;
+}
+
+export interface Turn {
+  key: string;
+  userText: string | null;
+  createdAt: string;
+  /** Empty for old events saved before replies existed. */
+  reply: string;
+  priorities: string[];
+  /** Empty string when Second has no question. */
+  pushback: string;
+  receipts: TurnReceipt[];
+  web: { title: string; url: string } | null;
+}
+
+const WEB_PREFIX = 'Analyzed web page: ';
+
+function toGap(value: number | string | null | undefined): number | null {
+  if (value === null || value === undefined) return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+function fromBrainReceipt(r: BrainReceipt): TurnReceipt {
+  return {
+    id: r.id,
+    nodeId: r.node_id,
+    signal_summary: r.signal_summary,
+    verbatim_quote: r.verbatim_quote,
+    source_url: r.source_url,
+    contradiction_gap: toGap(r.contradiction_gap),
+    hops_from_seed: null,
+    pinned: null,
+  };
+}
+
+function fromThreadReceipt(r: ThreadReceipt): TurnReceipt {
+  return {
+    id: r.id,
+    nodeId: r.nodeId,
+    signal_summary: r.signal_summary,
+    verbatim_quote: r.verbatim_quote,
+    source_url: r.source_url,
+    contradiction_gap: toGap(r.contradiction_gap),
+    hops_from_seed: r.hops_from_seed,
+    pinned: r.nodeId ? r.is_pinned : null,
+  };
+}
+
+// Only a user-supplied page is "staged". Web search receipts are not.
+function webFromReceipts(receipts: TurnReceipt[]): Turn['web'] {
+  const hit = receipts.find(
+    (r) => r.source_url && !r.nodeId && r.signal_summary.startsWith(WEB_PREFIX),
+  );
+  if (!hit?.source_url) return null;
+  const title = hit.signal_summary.slice(WEB_PREFIX.length);
+  return { title: title || hit.source_url, url: hit.source_url };
+}
+
+export function buildTurns(brain: Brain): Turn[] {
+  const userEvents = new Map(
+    brain.events.filter((e) => e.source !== 'assistant' && e.source !== 'playwright').map((e) => [e.id, e]),
+  );
+
+  const turns: Turn[] = [];
+  for (const event of brain.events) {
+    if (event.source !== 'assistant') continue;
+    const meta = event.metadata;
+    const reply = typeof meta.reply === 'string' ? meta.reply.trim() : '';
+    const priorities = Array.isArray(meta.priority_order)
+      ? meta.priority_order.filter((p): p is string => typeof p === 'string')
+      : [];
+    const pushback = typeof meta.pushback_question === 'string' ? meta.pushback_question : '';
+    if (!reply && priorities.length === 0 && !pushback) continue;
+
+    const replyTo = typeof meta.reply_to === 'string' ? meta.reply_to : null;
+    const user = replyTo ? userEvents.get(replyTo) : undefined;
+    const receipts = event.receipts.map(fromBrainReceipt);
+
+    turns.push({
+      key: event.id,
+      userText: user?.content ?? null,
+      createdAt: event.created_at,
+      reply,
+      priorities,
+      pushback,
+      receipts,
+      web: webFromReceipts(receipts),
+    });
+  }
+
+  return turns.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+}
+
+export function turnFromResponse(res: ThreadResponse, content: string): Turn {
+  return {
+    key: res.assistantEventId,
+    userText: content,
+    createdAt: new Date().toISOString(),
+    reply: res.reply ?? '',
+    priorities: res.priority_order ?? [],
+    pushback: res.pushback_question ?? '',
+    receipts: res.receipts.map(fromThreadReceipt),
+    web: res.web_context ? { title: res.web_context.title, url: res.web_context.finalUrl } : null,
+  };
+}
+
+export function indexNodes(brain: Brain): Record<string, BrainNode> {
+  const map: Record<string, BrainNode> = {};
+  for (const node of Object.values(brain.nodes).flat()) map[node.id] = node;
+  return map;
+}

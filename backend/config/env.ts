@@ -1,0 +1,48 @@
+import 'dotenv/config';
+import { z } from 'zod';
+
+// An empty line like `DEV_BYPASS_USER_ID=` counts as unset.
+const optionalString = z.preprocess(
+  (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
+  z.string().trim().optional(),
+);
+
+// Empty values fall back to the default. Trailing slashes are removed.
+const withDefault = (fallback: string) =>
+  optionalString.transform((v) => (v ?? fallback).replace(/\/+$/, ''));
+
+const schema = z.object({
+  PORT: z.coerce.number().int().positive().default(4000),
+  DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
+  CLERK_PUBLISHABLE_KEY: z.string().min(1, 'CLERK_PUBLISHABLE_KEY is required'),
+  CLERK_SECRET_KEY: z.string().min(1, 'CLERK_SECRET_KEY is required'),
+  // Fail closed: if NODE_ENV is missing, the dev bypass stays off.
+  NODE_ENV: z.enum(['development', 'production', 'test']).default('production'),
+  DEV_BYPASS_USER_ID: optionalString,
+  FRONTEND_URL: withDefault('http://localhost:5173'),
+  DEEPSEEK_API_KEY: optionalString,
+  DEEPSEEK_BASE_URL: withDefault('https://api.deepseek.com'),
+  DEEPSEEK_MODEL: withDefault('deepseek-flash'),
+  TAVILY_API_KEY: optionalString,
+});
+
+const parsed = schema.safeParse(process.env);
+
+if (!parsed.success) {
+  const problems = parsed.error.issues.map((i) => `  ${i.path.join('.')}: ${i.message}`);
+  throw new Error(`Invalid environment variables:\n${problems.join('\n')}`);
+}
+
+export const env = {
+  port: parsed.data.PORT,
+  databaseUrl: parsed.data.DATABASE_URL,
+  clerkPublishableKey: parsed.data.CLERK_PUBLISHABLE_KEY,
+  clerkSecretKey: parsed.data.CLERK_SECRET_KEY,
+  nodeEnv: parsed.data.NODE_ENV,
+  devBypassUserId: parsed.data.DEV_BYPASS_USER_ID,
+  frontendUrl: parsed.data.FRONTEND_URL,
+  deepseekApiKey: parsed.data.DEEPSEEK_API_KEY,
+  deepseekBaseUrl: parsed.data.DEEPSEEK_BASE_URL,
+  deepseekModel: parsed.data.DEEPSEEK_MODEL,
+  tavilyApiKey: parsed.data.TAVILY_API_KEY,
+};
