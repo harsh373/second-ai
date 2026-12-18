@@ -9,10 +9,10 @@ import { errorMessage } from '../utility/errors';
 import { formatWeight, nodeGap, nodeHasContradiction, weightsDiffer } from '../utility/nodeGap';
 
 const BTN =
-  'rounded-md border border-line px-2.5 py-1 text-xs font-medium hover:bg-loki-tint disabled:opacity-50';
-const BADGE = 'rounded-full border px-2 py-0.5 text-xs';
+  'min-h-11 rounded-full px-3 text-[13px] font-medium text-muted hover:bg-surface-2 hover:text-fg disabled:opacity-50';
+const BADGE = 'rounded-full bg-surface-2 px-2.5 py-0.5 text-xs';
 const INPUT =
-  'w-full rounded-md border border-line bg-surface px-2.5 py-1.5 text-sm outline-none focus:border-loki';
+  'w-full rounded-xl border border-line bg-surface-2 px-3 py-2 text-base outline-none focus:border-loki';
 
 interface Props {
   node: BrainNode;
@@ -24,6 +24,20 @@ interface Props {
 
 function relationText(relation: string): string {
   return relation.replace(/_/g, ' ');
+}
+
+function WeightBar({ label, value, fill }: { label: string; value: number | string; fill: string }) {
+  const n = Number(value);
+  const percent = Number.isFinite(n) ? Math.min(Math.max(n, 0), 1) * 100 : 0;
+  return (
+    <div className="flex items-center gap-3 text-xs">
+      <span className="w-7 text-muted">{label}</span>
+      <span aria-hidden className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-2">
+        <span className={`block h-full rounded-full ${fill}`} style={{ width: `${percent}%` }} />
+      </span>
+      <span className="w-8 text-right tabular-nums">{formatWeight(value)}</span>
+    </div>
+  );
 }
 
 export default function BrainNodeCard({ node, nodesById, edges, onPatch, onRemove }: Props) {
@@ -42,6 +56,7 @@ export default function BrainNodeCard({ node, nodesById, edges, onPatch, onRemov
   const isOrder = node.node_type === 'standing_order';
   const contradiction = nodeHasContradiction(node);
   const showWeights = isRule || weightsDiffer(node);
+  const faded = node.is_active ? '' : 'opacity-60';
 
   // Links: only edges whose other end is a node we are currently showing.
   const links: { key: string; text: string }[] = [];
@@ -155,13 +170,9 @@ export default function BrainNodeCard({ node, nodesById, edges, onPatch, onRemov
   }
 
   return (
-    <li
-      className={`space-y-2 rounded-lg border border-line bg-bg p-3 text-sm ${
-        node.is_active ? '' : 'opacity-60'
-      }`}
-    >
-      <div className="flex items-start justify-between gap-2">
-        <p className="font-semibold">{node.title}</p>
+    <li className="space-y-3 rounded-2xl border border-line bg-surface p-4 text-sm">
+      <div className="flex items-start justify-between gap-3">
+        <p className={`min-w-0 break-words text-[15px] font-semibold ${faded}`}>{node.title}</p>
         {isOrder && (
           <button
             type="button"
@@ -170,57 +181,72 @@ export default function BrainNodeCard({ node, nodesById, edges, onPatch, onRemov
             aria-label="Standing order on or off"
             disabled={busy !== null}
             onClick={toggleActive}
-            className={`shrink-0 rounded-full border px-3 py-1 text-xs font-semibold disabled:opacity-50 ${
-              node.is_active ? 'border-loki bg-loki-tint text-loki-bright' : 'border-line text-muted'
-            }`}
+            className="-my-2 grid h-11 shrink-0 place-items-center rounded-full disabled:opacity-50"
           >
-            {busy === 'toggle' ? '…' : node.is_active ? 'On' : 'Off'}
+            <span
+              className={`flex h-[31px] w-[51px] rounded-full p-0.5 transition-colors ${
+                node.is_active ? 'bg-loki' : 'bg-surface-2 ring-1 ring-line ring-inset'
+              }`}
+            >
+              <span
+                className={`size-[27px] rounded-full bg-white shadow transition-transform ${
+                  node.is_active ? 'translate-x-5' : ''
+                }`}
+              />
+            </span>
           </button>
         )}
       </div>
 
-      <div className="flex flex-wrap gap-1.5">
-        {node.is_pinned && <span className={`${BADGE} border-loki text-fg`}>Pinned</span>}
-        {!node.is_active && <span className={`${BADGE} border-line text-muted`}>Paused</span>}
+      <div className="flex flex-wrap gap-1.5 empty:hidden">
+        {node.is_pinned && <span className={`${BADGE} text-loki`}>Pinned</span>}
+        {!node.is_active && <span className={`${BADGE} text-muted`}>Paused</span>}
         {contradiction && (
-          <span className={`${BADGE} border-danger text-danger`}>
+          <span className={`${BADGE} tabular-nums text-danger`}>
             Contradiction (gap {nodeGap(node).toFixed(2)})
           </span>
         )}
       </div>
 
-      <p className="text-muted">{node.summary}</p>
+      <div className={`space-y-3 ${faded}`}>
+        <p className="break-words text-muted">{node.summary}</p>
 
-      {isOrder && node.trigger_condition && (
-        <p className="text-xs">
-          <span className="font-semibold">Trigger:</span> {node.trigger_condition}
-        </p>
-      )}
+        {isOrder && node.trigger_condition && (
+          <p className="text-[13px]">
+            <span className="font-semibold">Trigger:</span> {node.trigger_condition}
+          </p>
+        )}
 
-      {node.source_quote && (
-        <blockquote className="border-l-2 border-line pl-3 text-xs italic text-muted">
-          “{node.source_quote}”
-        </blockquote>
-      )}
+        {node.source_quote && (
+          <blockquote className="border-l-2 border-line pl-3 text-[13px] italic text-muted">
+            “{node.source_quote}”
+          </blockquote>
+        )}
 
-      {showWeights && (
-        <p className={`text-xs ${isRule ? 'font-medium text-fg' : 'text-muted'}`}>
-          Said {formatWeight(node.stated_weight)} · Did {formatWeight(node.revealed_weight)}
-        </p>
-      )}
+        {showWeights && (
+          <div className="space-y-1">
+            <WeightBar label="Said" value={node.stated_weight} fill="bg-muted" />
+            <WeightBar
+              label="Did"
+              value={node.revealed_weight}
+              fill={contradiction ? 'bg-danger' : 'bg-loki'}
+            />
+          </div>
+        )}
 
-      {links.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
-          {links.map((l) => (
-            <span key={l.key} className={`${BADGE} border-line text-muted`}>
-              {l.text}
-            </span>
-          ))}
-        </div>
-      )}
+        {links.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {links.map((l) => (
+              <span key={l.key} className={`${BADGE} break-words text-muted`}>
+                {l.text}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
 
       {!editing && (
-        <div className="flex flex-wrap gap-1.5 pt-1">
+        <div className="flex flex-wrap gap-1 border-t border-line pt-2">
           <button type="button" className={BTN} disabled={busy !== null} onClick={togglePin}>
             {busy === 'pin' ? '…' : node.is_pinned ? 'Unpin' : 'Pin'}
           </button>
@@ -236,7 +262,7 @@ export default function BrainNodeCard({ node, nodesById, edges, onPatch, onRemov
             type="button"
             disabled={busy !== null}
             onClick={nuke}
-            className={`${BTN} ${confirming ? 'border-danger text-danger' : ''}`}
+            className={`${BTN} ${confirming ? '!text-danger' : ''}`}
           >
             {busy === 'nuke' ? '…' : confirming ? 'Confirm?' : 'Nuke'}
           </button>
@@ -244,7 +270,7 @@ export default function BrainNodeCard({ node, nodesById, edges, onPatch, onRemov
       )}
 
       {editing && (
-        <div className="space-y-2 pt-1">
+        <div className="space-y-2">
           <input
             className={INPUT}
             value={title}
@@ -253,7 +279,7 @@ export default function BrainNodeCard({ node, nodesById, edges, onPatch, onRemov
             aria-label="Title"
           />
           <textarea
-            className={`${INPUT} min-h-20 resize-y`}
+            className={`${INPUT} min-h-24 resize-y`}
             value={summary}
             maxLength={2000}
             onChange={(e) => setSummary(e.target.value)}
@@ -268,10 +294,10 @@ export default function BrainNodeCard({ node, nodesById, edges, onPatch, onRemov
               placeholder="Trigger condition"
             />
           )}
-          <div className="flex gap-1.5">
+          <div className="flex gap-1">
             <button
               type="button"
-              className={`${BTN} border-loki`}
+              className="min-h-11 rounded-full bg-loki px-4 text-[13px] font-semibold text-black disabled:opacity-50"
               disabled={busy !== null}
               onClick={saveEdit}
             >

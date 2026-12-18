@@ -4,29 +4,47 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
   --bg: #000000;
-  --surface: #0c0f0e;
-  --border: rgba(255, 255, 255, 0.12);
+  --surface: #111312;
+  --surface-2: #191c1b;
+  --border: rgba(255, 255, 255, 0.08);
   --text: #f5f5f7;
   --muted: #9ca3af;
+  --glass: rgba(10, 12, 11, 0.72);
+  --neutral: #ffffff;
 }
 
 :root[data-theme="light"] {
   color-scheme: light;
-  --bg: #ffffff;
-  --surface: #f5f5f7;
-  --border: rgba(0, 0, 0, 0.1);
+  --bg: #f5f5f7;
+  --surface: #ffffff;
+  --surface-2: #ececef;
+  --border: rgba(0, 0, 0, 0.08);
   --text: #0b0d0c;
   --muted: #52525b;
+  --glass: rgba(255, 255, 255, 0.78);
+  --neutral: #000000;
 }
 
-/* Loki green and danger are the same in both modes. */
 :root {
   --accent: #10b981;
   --accent-bright: #00c875;
   --accent-tint: rgba(16, 185, 129, 0.14);
   --danger: #ef4444;
-  /* Height of the fixed bottom tab bar on mobile. Zero on desktop. */
-  --nav-h: calc(3rem + env(safe-area-inset-bottom, 0px));
+  /* Exact height of the mobile tab bar. Zero on desktop. */
+  --nav-h: calc(3.25rem + env(safe-area-inset-bottom, 0px));
+
+  /* Clerk reads these, so its card and popover follow our theme. */
+  --clerk-color-background: var(--surface);
+  --clerk-color-foreground: var(--text);
+  --clerk-color-muted: var(--surface-2);
+  --clerk-color-muted-foreground: var(--muted);
+  --clerk-color-input: var(--surface-2);
+  --clerk-color-input-foreground: var(--text);
+  --clerk-color-neutral: var(--neutral);
+  --clerk-color-primary: var(--accent);
+  --clerk-color-primary-foreground: #000000;
+  --clerk-color-ring: var(--accent-tint);
+  --clerk-color-danger: var(--danger);
 }
 
 @media (min-width: 48rem) {
@@ -38,6 +56,7 @@
 @theme inline {
   --color-bg: var(--bg);
   --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
   --color-line: var(--border);
   --color-fg: var(--text);
   --color-muted: var(--muted);
@@ -54,17 +73,69 @@
     min-height: 100dvh;
   }
 
+  html {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+
   body {
     background: var(--bg);
     color: var(--text);
     font-family:
-      ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
+      -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Inter", system-ui,
       sans-serif;
+    font-size: 15px;
+    line-height: 1.625;
     -webkit-font-smoothing: antialiased;
     -webkit-tap-highlight-color: transparent;
   }
 
+  h1,
+  h2,
+  h3 {
+    letter-spacing: -0.02em;
+  }
+
   button {
     cursor: pointer;
+    transition: all 150ms ease-out;
+  }
+
+  button:active:not(:disabled) {
+    scale: 0.98;
+  }
+
+  button:disabled {
+    cursor: default;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .glass {
+    background: var(--glass);
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+    backdrop-filter: blur(20px) saturate(180%);
+  }
+}
+
+/* Gives Clerk's avatar button a 44px tap target. */
+.cl-userButtonTrigger {
+  min-width: 44px;
+  min-height: 44px;
+  justify-content: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

@@ -22,7 +22,11 @@ const SECTIONS: { type: NodeType; label: string; empty: string }[] = [
   { type: 'outcome', label: 'Outcomes', empty: 'No outcomes yet.' },
 ];
 
-const PILL = 'rounded-full border px-3 py-1 text-xs font-medium';
+const FILTERS: { id: Filter; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'pinned', label: 'Pinned' },
+  { id: 'contradictions', label: 'Contradictions' },
+];
 
 function nodesOf(nodes: NodeMap, type: NodeType): BrainNode[] {
   return nodes[type] ?? [];
@@ -40,6 +44,17 @@ function matchesFilter(node: BrainNode, filter: Filter): boolean {
   if (filter === 'pinned') return node.is_pinned;
   if (filter === 'contradictions') return nodeHasContradiction(node);
   return true;
+}
+
+function Stat({ value, label, alert }: { value: number; label: string; alert?: boolean }) {
+  return (
+    <div className="rounded-2xl border border-line bg-surface px-2 py-3">
+      <p className={`text-2xl font-semibold leading-tight tabular-nums ${alert ? 'text-danger' : ''}`}>
+        {value}
+      </p>
+      <p className={`text-[11px] ${alert ? 'text-danger' : 'text-muted'}`}>{label}</p>
+    </div>
+  );
 }
 
 export default function Brain(_props: { me?: MeState }) {
@@ -115,19 +130,19 @@ export default function Brain(_props: { me?: MeState }) {
   }, [allNodes]);
 
   if (status === 'loading') {
-    return <p className="text-sm text-muted">Loading your Brain…</p>;
+    return <p className="animate-pulse text-center text-muted">Loading your Brain…</p>;
   }
 
   if (status === 'error' || !brain) {
     return (
-      <section className="space-y-3">
-        <p role="alert" className="text-sm text-danger">
+      <section className="space-y-3 rounded-2xl border border-danger p-4">
+        <p role="alert" className="text-danger">
           Could not load your Brain: {loadError ?? 'Unknown error'}
         </p>
         <button
           type="button"
           onClick={retry}
-          className="rounded-md border border-line px-3 py-1.5 text-sm font-medium hover:bg-loki-tint"
+          className="min-h-11 rounded-full border border-line bg-surface px-4 text-[13px] font-medium"
         >
           Retry
         </button>
@@ -138,10 +153,8 @@ export default function Brain(_props: { me?: MeState }) {
   if (allNodes.length === 0) {
     return (
       <section className="space-y-2">
-        <h1 className="text-lg font-semibold">The Brain</h1>
-        <p className="text-sm text-muted">
-          Your Brain is empty — dump a thought in The Thread to populate it
-        </p>
+        <h1 className="text-3xl font-semibold">Brain</h1>
+        <p className="text-muted">Your Brain is empty — dump a thought in the Thread to populate it.</p>
       </section>
     );
   }
@@ -152,57 +165,58 @@ export default function Brain(_props: { me?: MeState }) {
   const q = query.trim().toLowerCase();
 
   return (
-    <section className="space-y-5 pb-4">
-      <h1 className="text-lg font-semibold">The Brain</h1>
+    <section className="space-y-6 pb-6">
+      <h1 className="text-3xl font-semibold">Brain</h1>
 
       <div className="grid grid-cols-3 gap-2 text-center">
-        <div className="rounded-lg border border-line bg-surface px-2 py-2">
-          <p className="text-lg font-semibold">{total}</p>
-          <p className="text-xs text-muted">Memories</p>
-        </div>
-        <div className="rounded-lg border border-line bg-surface px-2 py-2">
-          <p className="text-lg font-semibold">{pinnedCount}</p>
-          <p className="text-xs text-muted">Pinned</p>
-        </div>
-        <div className="rounded-lg border border-line bg-surface px-2 py-2">
-          <p className={`text-lg font-semibold ${contradictionCount > 0 ? 'text-danger' : ''}`}>
-            {contradictionCount}
-          </p>
-          <p className={`text-xs ${contradictionCount > 0 ? 'text-danger' : 'text-muted'}`}>
-            Contradictions
-          </p>
-        </div>
+        <Stat value={total} label="Memories" />
+        <Stat value={pinnedCount} label="Pinned" />
+        <Stat value={contradictionCount} label="Contradictions" alert={contradictionCount > 0} />
       </div>
 
-      <input
-        type="search"
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-        placeholder="Search your Brain"
-        aria-label="Search your Brain"
-        className="w-full rounded-md border border-line bg-surface px-3 py-2 text-sm outline-none focus:border-loki"
-      />
+      <div className="space-y-3">
+        <div className="relative">
+          <svg
+            viewBox="0 0 24 24"
+            className="pointer-events-none absolute top-1/2 left-4 size-4 -translate-y-1/2 text-muted"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            aria-hidden
+          >
+            <circle cx="11" cy="11" r="7" />
+            <path d="M20 20l-4-4" />
+          </svg>
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search your Brain"
+            aria-label="Search your Brain"
+            className="min-h-11 w-full rounded-full border border-line bg-surface pr-4 pl-10 text-base outline-none focus:border-loki"
+          />
+        </div>
 
-      <div className="flex flex-wrap gap-2">
-        {(['all', 'pinned', 'contradictions'] as const).map((f) => {
-          const active = filter === f;
-          const alert = f === 'contradictions' && contradictionCount > 0;
-          const label = f === 'all' ? 'All' : f === 'pinned' ? 'Pinned' : 'Contradictions';
-          let tone = 'border-line text-muted hover:text-fg';
-          if (alert) tone = 'border-danger text-danger';
-          if (active) tone = alert ? 'border-danger bg-loki-tint text-danger' : 'border-loki bg-loki-tint text-fg';
-          return (
-            <button
-              key={f}
-              type="button"
-              aria-pressed={active}
-              onClick={() => setFilter(f)}
-              className={`${PILL} ${tone}`}
-            >
-              {label}
-            </button>
-          );
-        })}
+        <div className="flex gap-1 rounded-full bg-surface-2 p-1">
+          {FILTERS.map((f) => {
+            const active = filter === f.id;
+            const alert = f.id === 'contradictions' && contradictionCount > 0;
+            return (
+              <button
+                key={f.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setFilter(f.id)}
+                className={`min-h-11 flex-1 rounded-full text-[13px] font-medium ${
+                  active ? 'bg-surface shadow-sm' : ''
+                } ${alert ? 'text-danger' : active ? 'text-fg' : 'text-muted'}`}
+              >
+                {f.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {SECTIONS.map((section) => {
@@ -211,18 +225,16 @@ export default function Brain(_props: { me?: MeState }) {
         const filtering = filter !== 'all' || q !== '';
         return (
           <div key={section.type} className="space-y-2">
-            <h2 className="flex items-center gap-2 text-sm font-semibold">
+            <h2 className="flex items-center gap-2 px-1 text-[11px] font-semibold uppercase tracking-wider text-muted">
               {section.label}
-              <span className="rounded-full border border-line px-2 py-0.5 text-xs font-normal text-muted">
-                {shown.length}
-              </span>
+              <span className="font-normal tabular-nums">{shown.length}</span>
             </h2>
             {shown.length === 0 ? (
-              <p className="text-xs text-muted">
+              <p className="px-1 text-[13px] text-muted">
                 {all.length > 0 && filtering ? 'No matches.' : section.empty}
               </p>
             ) : (
-              <ul className="space-y-2">
+              <ul className="space-y-3">
                 {shown.map((node) => (
                   <BrainNodeCard
                     key={node.id}

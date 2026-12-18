@@ -1,10 +1,23 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  type Ref,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { postThread, type ThreadResponse } from '../api/thread.api';
 import { errorMessage } from '../utility/errors';
 import { getSpeechRecognition, type SpeechRec } from '../utility/speech';
 
+export interface ComposerHandle {
+  prefill: (value: string) => void;
+}
+
 interface Props {
   onSent: (response: ThreadResponse, content: string) => void;
+  ref?: Ref<ComposerHandle>;
 }
 
 function voiceErrorText(code: string): string | null {
@@ -16,7 +29,7 @@ function voiceErrorText(code: string): string | null {
   return `Voice error: ${code}`;
 }
 
-export default function ThreadComposer({ onSent }: Props) {
+export default function ThreadComposer({ onSent, ref }: Props) {
   const [text, setText] = useState('');
   const [url, setUrl] = useState('');
   const [showUrl, setShowUrl] = useState(false);
@@ -27,7 +40,22 @@ export default function ThreadComposer({ onSent }: Props) {
 
   const areaRef = useRef<HTMLTextAreaElement>(null);
   const recRef = useRef<SpeechRec | null>(null);
+  const lastPrefill = useRef('');
   const SpeechCtor = useMemo(() => getSpeechRecognition(), []);
+
+  // A starter chip never overwrites something you typed yourself.
+  useImperativeHandle(
+    ref,
+    () => ({
+      prefill(value: string) {
+        const previous = lastPrefill.current;
+        lastPrefill.current = value;
+        setText((current) => (!current.trim() || current === previous ? value : current));
+        areaRef.current?.focus();
+      },
+    }),
+    [],
+  );
 
   // Grow the textarea with its content, up to a cap.
   useLayoutEffect(() => {
@@ -105,35 +133,42 @@ export default function ThreadComposer({ onSent }: Props) {
   }
 
   const banner = error ?? voiceError;
+  const status = sending
+    ? attachedUrl
+      ? 'Reading page & checking rules…'
+      : 'Thinking…'
+    : listening
+      ? 'Listening…'
+      : '';
 
   return (
-    <div className="sticky bottom-[var(--nav-h)] z-10 -mx-4 border-t border-line bg-bg px-4 pt-3 pb-3">
+    <div className="sticky bottom-[calc(var(--nav-h)+0.5rem)] z-10 mb-2">
       {banner && (
         <p
           role="alert"
-          className="mb-2 rounded-md border border-danger px-3 py-2 text-xs text-danger"
+          className="glass mb-2 rounded-2xl border border-danger px-4 py-2 text-[13px] text-danger"
         >
           {banner}
         </p>
       )}
 
-      {showUrl && (
-        <input
-          type="text"
-          inputMode="url"
-          autoCapitalize="none"
-          autoCorrect="off"
-          spellCheck={false}
-          value={url}
-          readOnly={sending}
-          onChange={(e) => setUrl(e.target.value)}
-          placeholder="https://..."
-          aria-label="Page URL"
-          className="mb-2 w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm outline-none focus:border-loki"
-        />
-      )}
+      <div className="glass rounded-2xl border border-line p-2 shadow-lg focus-within:border-loki focus-within:ring-2 focus-within:ring-loki-tint">
+        {showUrl && (
+          <input
+            type="text"
+            inputMode="url"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            value={url}
+            readOnly={sending}
+            onChange={(e) => setUrl(e.target.value)}
+            placeholder="https://..."
+            aria-label="Page URL"
+            className="mb-1 w-full rounded-xl bg-surface-2 px-3 py-2 text-base outline-none transition-all duration-150 ease-out starting:-translate-y-1 starting:opacity-0"
+          />
+        )}
 
-      <div className="flex items-end gap-2">
         <textarea
           ref={areaRef}
           rows={1}
@@ -147,57 +182,82 @@ export default function ThreadComposer({ onSent }: Props) {
               void submit();
             }
           }}
-          placeholder="Dump it here… (Ctrl/Cmd + Enter to send)"
+          placeholder="Dump it here…"
+          title="Ctrl/Cmd + Enter to send"
           aria-label="Message"
-          className="min-h-10 flex-1 resize-none rounded-xl border border-line bg-surface px-3 py-2 text-sm outline-none focus:border-loki"
+          className="block w-full resize-none bg-transparent px-2 py-2 text-base outline-none"
         />
 
-        {SpeechCtor && (
+        <div className="flex items-center gap-1">
           <button
             type="button"
-            onClick={toggleMic}
             disabled={sending}
-            aria-pressed={listening}
-            aria-label={listening ? 'Stop voice dictation' : 'Start voice dictation'}
-            className={`grid size-10 shrink-0 place-items-center rounded-xl border disabled:opacity-50 ${
-              listening ? 'border-danger text-danger' : 'border-line text-fg hover:bg-loki-tint'
-            }`}
+            aria-expanded={showUrl}
+            onClick={() => setShowUrl((v) => !v)}
+            className="min-h-11 rounded-full px-3 text-[13px] font-medium text-muted hover:text-fg disabled:opacity-50"
           >
-            <svg
-              viewBox="0 0 24 24"
-              className="size-5"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <rect x="9" y="2" width="6" height="12" rx="3" />
-              <path d="M5 11a7 7 0 0 0 14 0M12 18v4" />
-            </svg>
+            {showUrl ? '− URL' : '+ URL'}
           </button>
-        )}
 
-        <button
-          type="button"
-          onClick={() => void submit()}
-          disabled={sending || text.trim() === ''}
-          className="min-h-10 max-w-36 shrink-0 rounded-xl bg-loki px-3 py-1 text-center text-sm font-semibold leading-tight text-black disabled:opacity-50"
-        >
-          {sending ? (attachedUrl ? 'Reading page & checking rules…' : 'Thinking…') : 'Send'}
-        </button>
-      </div>
+          <span
+            role="status"
+            className={`min-w-0 flex-1 truncate text-[13px] ${listening && !sending ? 'text-danger' : 'text-muted'}`}
+          >
+            {status}
+          </span>
 
-      <div className="mt-2 flex items-center justify-between text-xs text-muted">
-        <button
-          type="button"
-          disabled={sending}
-          onClick={() => setShowUrl((v) => !v)}
-          className="rounded-md px-1 py-0.5 hover:text-fg disabled:opacity-50"
-        >
-          {showUrl ? '− URL' : '+ URL'}
-        </button>
-        {listening && <span className="text-danger">Listening…</span>}
+          {SpeechCtor && (
+            <button
+              type="button"
+              onClick={toggleMic}
+              disabled={sending}
+              aria-pressed={listening}
+              aria-label={listening ? 'Stop voice dictation' : 'Start voice dictation'}
+              className={`grid size-11 shrink-0 place-items-center rounded-full disabled:opacity-50 ${
+                listening ? 'bg-surface-2 text-danger' : 'text-muted hover:text-fg'
+              }`}
+            >
+              <svg
+                viewBox="0 0 24 24"
+                className="size-5"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden
+              >
+                <rect x="9" y="2" width="6" height="12" rx="3" />
+                <path d="M5 11a7 7 0 0 0 14 0M12 18v4" />
+              </svg>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => void submit()}
+            disabled={sending || text.trim() === ''}
+            aria-label="Send"
+            className="grid size-11 shrink-0 place-items-center rounded-full bg-loki text-black disabled:opacity-40"
+          >
+            {sending ? (
+              <span className="size-4 animate-spin rounded-full border-2 border-black border-t-transparent" />
+            ) : (
+              <svg
+                viewBox="0 0 24 24"
+                className="size-5"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden
+              >
+                <path d="M12 19V5M5 12l7-7 7 7" />
+              </svg>
+            )}
+          </button>
+        </div>
       </div>
     </div>
   );

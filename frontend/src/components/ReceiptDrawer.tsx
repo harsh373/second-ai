@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { type NodePayload, sendNodeFeedback } from '../api/brain.api';
 import { safeHref } from '../utility/browser';
 import { errorMessage } from '../utility/errors';
@@ -11,10 +11,10 @@ import {
 import type { TurnReceipt } from '../utility/threadTurns';
 
 const BTN =
-  'rounded-md border border-line px-2.5 py-1 text-xs font-medium hover:bg-loki-tint disabled:opacity-50';
-const BADGE = 'rounded-full border px-2 py-0.5 text-xs';
+  'min-h-11 rounded-full px-3 text-[13px] font-medium text-muted hover:bg-surface-2 hover:text-fg disabled:opacity-50';
+const BADGE = 'rounded-full bg-surface-2 px-2.5 py-0.5 text-xs';
 const INPUT =
-  'w-full rounded-md border border-line bg-surface px-2.5 py-1.5 text-sm outline-none focus:border-loki';
+  'w-full rounded-xl border border-line bg-surface-2 px-3 py-2 text-base outline-none focus:border-loki';
 
 function weight(value: number | string): string {
   const n = Number(value);
@@ -119,24 +119,24 @@ function ReceiptCard({ receipt, store }: { receipt: TurnReceipt; store: NodeStor
   }
 
   return (
-    <li className="space-y-2 rounded-lg border border-line bg-bg p-3 text-sm">
+    <li className="space-y-3 rounded-2xl border border-line bg-surface p-4 text-sm">
       <p className={isNuked ? 'text-muted line-through' : ''}>{receipt.signal_summary}</p>
 
-      <div className="flex flex-wrap gap-1.5">
-        {isNuked && <span className={`${BADGE} border-line text-muted`}>Nuked</span>}
-        {pinned && !isNuked && <span className={`${BADGE} border-loki text-fg`}>Pinned</span>}
+      <div className="flex flex-wrap gap-1.5 empty:hidden">
+        {isNuked && <span className={`${BADGE} text-muted`}>Nuked</span>}
+        {pinned && !isNuked && <span className={`${BADGE} text-loki`}>Pinned</span>}
         {gap !== null && !isNuked && (
-          <span className={`${BADGE} border-danger text-danger`}>
+          <span className={`${BADGE} tabular-nums text-danger`}>
             Contradiction (gap {gap.toFixed(2)})
           </span>
         )}
         {receipt.hops_from_seed !== null && receipt.hops_from_seed >= 1 && (
-          <span className={`${BADGE} border-line text-muted`}>{receipt.hops_from_seed}-hop</span>
+          <span className={`${BADGE} text-muted`}>{receipt.hops_from_seed}-hop</span>
         )}
       </div>
 
       {receipt.verbatim_quote && (
-        <blockquote className="border-l-2 border-line pl-3 text-xs italic text-muted">
+        <blockquote className="border-l-2 border-line pl-3 text-[13px] italic text-muted">
           “{receipt.verbatim_quote}”
         </blockquote>
       )}
@@ -146,19 +146,19 @@ function ReceiptCard({ receipt, store }: { receipt: TurnReceipt; store: NodeStor
             href={href}
             target="_blank"
             rel="noopener noreferrer"
-            className="block break-all text-xs text-loki underline"
+            className="block break-all text-[13px] text-loki underline"
           >
             {receipt.source_url}
           </a>
         ) : (
-          <span className="block break-all text-xs text-muted">{receipt.source_url}</span>
+          <span className="block break-all text-[13px] text-muted">{receipt.source_url}</span>
         ))}
 
       {node && !isNuked && (
-        <div className="rounded-md bg-surface px-3 py-2 text-xs">
+        <div className="rounded-xl bg-surface-2 px-3 py-2 text-[13px]">
           <p className="font-semibold">{node.title}</p>
           <p className="mt-0.5 text-muted">{node.summary}</p>
-          <p className="mt-1 text-muted">
+          <p className="mt-1 tabular-nums text-muted">
             Said {weight(node.stated_weight)} · Did {weight(node.revealed_weight)}
           </p>
         </div>
@@ -169,7 +169,7 @@ function ReceiptCard({ receipt, store }: { receipt: TurnReceipt; store: NodeStor
       )}
 
       {node && !isNuked && !editing && (
-        <div className="flex flex-wrap gap-1.5 pt-1">
+        <div className="flex flex-wrap gap-1 border-t border-line pt-2">
           <button type="button" className={BTN} disabled={busy !== null} onClick={togglePin}>
             {busy === 'pin' ? '…' : node.is_pinned ? 'Unpin' : 'Pin'}
           </button>
@@ -183,7 +183,7 @@ function ReceiptCard({ receipt, store }: { receipt: TurnReceipt; store: NodeStor
             type="button"
             disabled={busy !== null}
             onClick={nuke}
-            className={`${BTN} ${confirming ? 'border-danger text-danger' : ''}`}
+            className={`${BTN} ${confirming ? '!text-danger' : ''}`}
           >
             {busy === 'nuke' ? '…' : confirming ? 'Confirm?' : 'Nuke'}
           </button>
@@ -191,7 +191,7 @@ function ReceiptCard({ receipt, store }: { receipt: TurnReceipt; store: NodeStor
       )}
 
       {node && !isNuked && editing && (
-        <div className="space-y-2 pt-1">
+        <div className="space-y-2">
           <input
             className={INPUT}
             value={title}
@@ -200,16 +200,16 @@ function ReceiptCard({ receipt, store }: { receipt: TurnReceipt; store: NodeStor
             aria-label="Title"
           />
           <textarea
-            className={`${INPUT} min-h-20 resize-y`}
+            className={`${INPUT} min-h-24 resize-y`}
             value={summary}
             maxLength={2000}
             onChange={(e) => setSummary(e.target.value)}
             aria-label="Summary"
           />
-          <div className="flex gap-1.5">
+          <div className="flex gap-1">
             <button
               type="button"
-              className={`${BTN} border-loki`}
+              className="min-h-11 rounded-full bg-loki px-4 text-[13px] font-semibold text-black disabled:opacity-50"
               disabled={busy !== null}
               onClick={saveEdit}
             >
@@ -242,37 +242,41 @@ function ReceiptCard({ receipt, store }: { receipt: TurnReceipt; store: NodeStor
 export default function ReceiptDrawer({
   receipts,
   store,
+  actions,
 }: {
   receipts: TurnReceipt[];
   store: NodeStore;
+  /** Extra buttons shown on the same row as the Receipts pill. */
+  actions?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
-  if (receipts.length === 0) return null;
-
   const contradiction = turnHasContradiction(receipts, store);
   const count = receipts.length;
 
   return (
-    <div className="space-y-2">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-        className="inline-flex items-center gap-2 rounded-full border border-line px-3 py-1 text-xs hover:bg-loki-tint"
-      >
-        <span>
-          {count} Receipt{count === 1 ? '' : 's'}
-        </span>
-        {contradiction && (
-          <span className="rounded-full border border-danger px-1.5 text-danger">Contradiction</span>
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        {count > 0 && (
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen((v) => !v)}
+            className="inline-flex min-h-11 items-center gap-2 rounded-full border border-line bg-surface px-4 text-[13px] font-medium hover:bg-surface-2"
+          >
+            <span className="tabular-nums">
+              {count} Receipt{count === 1 ? '' : 's'}
+            </span>
+            {contradiction && <span className="text-danger">Contradiction</span>}
+            <span aria-hidden className="text-muted">
+              {open ? '▴' : '▾'}
+            </span>
+          </button>
         )}
-        <span aria-hidden className="text-muted">
-          {open ? '▴' : '▾'}
-        </span>
-      </button>
+        {actions}
+      </div>
 
-      {open && (
-        <ul className="space-y-2">
+      {open && count > 0 && (
+        <ul className="space-y-3">
           {receipts.map((r) => (
             <ReceiptCard key={r.id} receipt={r} store={store} />
           ))}

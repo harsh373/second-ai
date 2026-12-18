@@ -1,20 +1,22 @@
 import type { MeState } from '../utility/useMe';
 
 const STYLES = {
-  loading: { box: 'border-line', dot: 'bg-muted', label: 'Connecting' },
-  ok: { box: 'border-loki bg-loki-tint', dot: 'bg-loki', label: 'Connected' },
-  error: { box: 'border-danger', dot: 'bg-danger', label: 'Error' },
+  loading: { dot: 'bg-muted animate-pulse', label: 'Connecting' },
+  ok: { dot: 'bg-loki', label: 'Connected' },
+  error: { dot: 'bg-danger', label: 'Error' },
 } as const;
 
 export default function ConnectionPill({ me }: { me: MeState }) {
   const style = STYLES[me.status];
+  const isError = me.status === 'error';
   return (
     <span
-      title={me.status === 'error' ? me.message : undefined}
-      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs ${style.box}`}
+      role="status"
+      title={me.status === 'error' ? me.message : style.label}
+      className="inline-flex items-center gap-1.5 px-1 text-xs text-danger"
     >
       <span className={`size-2 rounded-full ${style.dot}`} />
-      {style.label}
+      <span className={isError ? '' : 'sr-only'}>{style.label}</span>
     </span>
   );
 }

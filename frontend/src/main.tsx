@@ -24,7 +24,7 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <ClerkProvider publishableKey={publishableKey} appearance={{ variables: { colorPrimary: '#10B981' } }}>
+    <ClerkProvider publishableKey={publishableKey}>
       <App />
     </ClerkProvider>
   </StrictMode>,

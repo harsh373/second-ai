@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type BrainNode, fetchBrain } from '../api/brain.api';
 import type { ThreadResponse } from '../api/thread.api';
-import ThreadComposer from '../components/ThreadComposer';
+import ThreadComposer, { type ComposerHandle } from '../components/ThreadComposer';
 import ThreadReplyCard from '../components/ThreadReplyCard';
 import { errorMessage } from '../utility/errors';
 import type { NodeStore } from '../utility/nodeStore';
 import { buildTurns, indexNodes, type Turn, turnFromResponse } from '../utility/threadTurns';
 import type { MeState } from '../utility/useMe';
+
+const STARTERS = ['Untangle my week', 'Find backend internships', 'Check my priorities'];
 
 export default function Thread(_props: { me: MeState }) {
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -19,6 +21,7 @@ export default function Thread(_props: { me: MeState }) {
   const [nuked, setNuked] = useState<Record<string, true>>({});
 
   const scrolled = useRef(false);
+  const composer = useRef<ComposerHandle>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -76,19 +79,19 @@ export default function Thread(_props: { me: MeState }) {
 
   return (
     <section className="flex flex-1 flex-col">
-      <div className="flex-1 space-y-8 pb-6">
-        {loading && <p className="text-sm text-muted">Loading your thread…</p>}
+      <div className="flex-1 space-y-10 pb-6">
+        {loading && <p className="animate-pulse text-center text-muted">Loading your thread…</p>}
 
         {loadError && (
           <div
             role="alert"
-            className="flex items-center justify-between gap-3 rounded-md border border-danger px-3 py-2 text-xs text-danger"
+            className="flex items-center justify-between gap-3 rounded-2xl border border-danger px-4 py-2 text-[13px] text-danger"
           >
             <span>Could not load your thread: {loadError}</span>
             <button
               type="button"
               onClick={() => void load()}
-              className="shrink-0 rounded-md border border-danger px-2 py-1"
+              className="min-h-11 shrink-0 rounded-full border border-danger px-4"
             >
               Retry
             </button>
@@ -96,19 +99,33 @@ export default function Thread(_props: { me: MeState }) {
         )}
 
         {syncError && (
-          <p role="alert" className="rounded-md border border-danger px-3 py-2 text-xs text-danger">
+          <p role="alert" className="rounded-2xl border border-danger px-4 py-2 text-[13px] text-danger">
             {syncError}
           </p>
         )}
 
         {!loading && !loadError && turns.length === 0 && (
-          <div className="py-16 text-center">
-            <h1 className="text-xl font-semibold leading-snug">
-              Dump everything messing with your head this week—projects, people, decisions.
-            </h1>
-            <p className="mt-3 text-sm text-muted">
-              Paste a URL too if you want Second to check a page against your rules.
+          <div className="flex flex-col items-center py-12 text-center">
+            <div className="relative">
+              <div aria-hidden className="absolute -inset-4 rounded-full bg-loki opacity-25 blur-2xl" />
+              <img src="/icon-192.png" alt="" className="relative size-14 rounded-2xl" />
+            </div>
+            <h1 className="mt-6 text-2xl font-semibold leading-tight">What's on your mind this week?</h1>
+            <p className="mt-2 max-w-sm text-muted">
+              Dump projects, people and decisions. Add a URL to check a page against your rules.
             </p>
+            <div className="mt-6 flex flex-wrap justify-center gap-2">
+              {STARTERS.map((starter) => (
+                <button
+                  key={starter}
+                  type="button"
+                  onClick={() => composer.current?.prefill(starter)}
+                  className="min-h-11 rounded-full border border-line bg-surface px-4 text-[13px] font-medium hover:bg-surface-2"
+                >
+                  {starter}
+                </button>
+              ))}
+            </div>
           </div>
         )}
 
@@ -117,7 +134,10 @@ export default function Thread(_props: { me: MeState }) {
         ))}
       </div>
 
-      <ThreadComposer onSent={(response, content) => void handleSent(response, content)} />
+      <ThreadComposer
+        ref={composer}
+        onSent={(response, content) => void handleSent(response, content)}
+      />
     </section>
   );
 }
