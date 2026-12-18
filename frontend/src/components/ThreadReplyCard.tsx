@@ -36,10 +36,18 @@ export default function ThreadReplyCard({ turn, store }: { turn: Turn; store: No
       )}
 
       <div className="space-y-4">
-        <div className="flex items-center gap-2 text-xs text-muted">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
           <img src="/icon-192.png" alt="" className="size-4 rounded" />
           <span className="font-semibold text-fg">Second</span>
+          {turn.proactive && (
+            <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[11px] font-medium">
+              Scheduled
+            </span>
+          )}
           <span className="tabular-nums">{when}</span>
+          {turn.proactive?.title && (
+            <span className="min-w-0 break-words">· {turn.proactive.title}</span>
+          )}
         </div>
 
         {turn.reply && <p className="whitespace-pre-wrap break-words leading-relaxed">{turn.reply}</p>}

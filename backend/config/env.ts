@@ -11,6 +11,9 @@ const optionalString = z.preprocess(
 const withDefault = (fallback: string) =>
   optionalString.transform((v) => (v ?? fallback).replace(/\/+$/, ''));
 
+// Optional URL: stays undefined when empty. Trailing slashes are removed.
+const optionalUrl = optionalString.transform((v) => (v ? v.replace(/\/+$/, '') : undefined));
+
 const schema = z.object({
   PORT: z.coerce.number().int().positive().default(4000),
   DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
@@ -24,6 +27,14 @@ const schema = z.object({
   DEEPSEEK_BASE_URL: withDefault('https://api.deepseek.com'),
   DEEPSEEK_MODEL: withDefault('deepseek-flash'),
   TAVILY_API_KEY: optionalString,
+  // Level 6.1: proactive scheduler. All optional so local dev boots without them.
+  VAPID_PUBLIC_KEY: optionalString,
+  VAPID_PRIVATE_KEY: optionalString,
+  VAPID_SUBJECT: optionalString,
+  QSTASH_TOKEN: optionalString,
+  QSTASH_CURRENT_SIGNING_KEY: optionalString,
+  QSTASH_NEXT_SIGNING_KEY: optionalString,
+  BACKEND_PUBLIC_URL: optionalUrl,
 });
 
 const parsed = schema.safeParse(process.env);
@@ -45,4 +56,11 @@ export const env = {
   deepseekBaseUrl: parsed.data.DEEPSEEK_BASE_URL,
   deepseekModel: parsed.data.DEEPSEEK_MODEL,
   tavilyApiKey: parsed.data.TAVILY_API_KEY,
+  vapidPublicKey: parsed.data.VAPID_PUBLIC_KEY,
+  vapidPrivateKey: parsed.data.VAPID_PRIVATE_KEY,
+  vapidSubject: parsed.data.VAPID_SUBJECT,
+  qstashToken: parsed.data.QSTASH_TOKEN,
+  qstashCurrentSigningKey: parsed.data.QSTASH_CURRENT_SIGNING_KEY,
+  qstashNextSigningKey: parsed.data.QSTASH_NEXT_SIGNING_KEY,
+  backendPublicUrl: parsed.data.BACKEND_PUBLIC_URL,
 };

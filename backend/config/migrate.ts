@@ -136,6 +136,47 @@ const statements = [
     `FOREIGN KEY (node_id, user_id) REFERENCES graph_nodes (id, user_id)
       ON DELETE SET NULL (node_id)`,
   ),
+
+  // ---- Level 6.1: proactive scheduler ----
+
+  `CREATE TABLE IF NOT EXISTS push_subscriptions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id TEXT NOT NULL,
+    endpoint TEXT NOT NULL,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (user_id, endpoint)
+  )`,
+  `CREATE INDEX IF NOT EXISTS push_subscriptions_user_idx
+    ON push_subscriptions (user_id)`,
+
+  `CREATE TABLE IF NOT EXISTS scheduled_jobs (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id TEXT NOT NULL,
+    node_id UUID NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('standing_order', 'deadline_nudge', 'one_off')),
+    title TEXT NOT NULL,
+    instruction TEXT NOT NULL,
+    run_at TIMESTAMPTZ NOT NULL,
+    recurrence TEXT NOT NULL DEFAULT 'none' CHECK (recurrence IN ('none', 'daily', 'weekly')),
+    timezone TEXT NOT NULL DEFAULT 'Asia/Kolkata',
+    status TEXT NOT NULL DEFAULT 'pending'
+      CHECK (status IN ('pending', 'running', 'completed', 'cancelled', 'failed')),
+    qstash_message_id TEXT NULL,
+    last_run_at TIMESTAMPTZ NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+  // Same tenant-safe pattern as receipts: only user_id stays, node_id is cleared.
+  addConstraint(
+    'scheduled_jobs',
+    'scheduled_jobs_node_user_fkey',
+    `FOREIGN KEY (node_id, user_id) REFERENCES graph_nodes (id, user_id)
+      ON DELETE SET NULL (node_id)`,
+  ),
+  `CREATE INDEX IF NOT EXISTS scheduled_jobs_user_status_run_idx
+    ON scheduled_jobs (user_id, status, run_at)`,
 ];
 
 async function migrate(): Promise<void> {
@@ -146,7 +187,9 @@ async function migrate(): Promise<void> {
       await client.query(sql);
     }
     await client.query('COMMIT');
-    console.log('Migration complete: raw_events, graph_nodes, graph_edges, receipts');
+    console.log(
+      'Migration complete: raw_events, graph_nodes, graph_edges, receipts, push_subscriptions, scheduled_jobs',
+    );
   } catch (err) {
     await client.query('ROLLBACK');
     throw err;

@@ -9,7 +9,13 @@ export interface ThreadRequest {
   url?: string;
 }
 
-export type ReceiptAction = 'added' | 'updated' | 'superseded' | 'referenced' | 'analyzed';
+export type ReceiptAction =
+  | 'added'
+  | 'updated'
+  | 'superseded'
+  | 'referenced'
+  | 'analyzed'
+  | 'created';
 
 export interface ThreadReceipt {
   id: string;

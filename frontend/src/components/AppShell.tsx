@@ -1,5 +1,7 @@
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { UserButton } from '@clerk/react';
+import { disablePush, enablePush, getPushState, type PushState } from '../api/push.api';
+import { errorMessage } from '../utility/errors';
 import type { MeState } from '../utility/useMe';
 import ConnectionPill from './ConnectionPill';
 import ThemeToggle from './ThemeToggle';
@@ -26,7 +28,78 @@ interface Props {
   children: ReactNode;
 }
 
+function PushBell({ onError }: { onError: (message: string | null) => void }) {
+  const [state, setState] = useState<PushState | 'loading'>('loading');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    getPushState()
+      .then((next) => {
+        if (!cancelled) setState(next);
+      })
+      .catch(() => {
+        if (!cancelled) setState('unsupported');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // No Push API (for example iPhone Safari outside the installed app): no button at all.
+  if (state === 'loading' || state === 'unsupported') return null;
+
+  async function toggle() {
+    if (busy) return;
+    setBusy(true);
+    onError(null);
+    try {
+      if (state === 'on') {
+        await disablePush();
+        setState('off');
+      } else {
+        await enablePush();
+        setState('on');
+      }
+    } catch (err) {
+      onError(errorMessage(err));
+      setState(await getPushState().catch(() => 'off' as const));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const on = state === 'on';
+  return (
+    <button
+      type="button"
+      onClick={() => void toggle()}
+      disabled={busy}
+      aria-pressed={on}
+      aria-label={on ? 'Turn off notifications' : 'Turn on notifications'}
+      className={`grid size-11 place-items-center rounded-full disabled:opacity-50 ${
+        on ? 'text-loki' : 'text-muted hover:text-fg'
+      }`}
+    >
+      <svg
+        viewBox="0 0 24 24"
+        className="size-[18px]"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden
+      >
+        <path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0" />
+      </svg>
+    </button>
+  );
+}
+
 export default function AppShell({ tab, onTabChange, me, children }: Props) {
+  const [pushError, setPushError] = useState<string | null>(null);
+
   return (
     <div className="flex min-h-dvh flex-col">
       <div className="glass sticky top-0 z-20 border-b border-line pt-[env(safe-area-inset-top)]">
@@ -63,6 +136,7 @@ export default function AppShell({ tab, onTabChange, me, children }: Props) {
 
           <div className="flex items-center gap-1">
             <ConnectionPill me={me} />
+            <PushBell onError={setPushError} />
             <ThemeToggle />
             <UserButton />
           </div>
@@ -71,6 +145,12 @@ export default function AppShell({ tab, onTabChange, me, children }: Props) {
         {me.status === 'error' && (
           <div className="mx-auto max-w-2xl px-4 pb-2 text-xs text-danger">
             Auth or API check failed: {me.message}
+          </div>
+        )}
+
+        {pushError && (
+          <div role="alert" className="mx-auto max-w-2xl px-4 pb-2 text-xs text-danger">
+            Notifications: {pushError}
           </div>
         )}
       </div>

@@ -25,6 +25,8 @@ export interface Turn {
   pushback: string;
   receipts: TurnReceipt[];
   web: { title: string; url: string } | null;
+  /** Set when Second started this turn itself, from a scheduled job. */
+  proactive: { title: string } | null;
 }
 
 const WEB_PREFIX = 'Analyzed web page: ';
@@ -91,6 +93,12 @@ export function buildTurns(brain: Brain): Turn[] {
     const user = replyTo ? userEvents.get(replyTo) : undefined;
     const receipts = event.receipts.map(fromBrainReceipt);
 
+    // A scheduled job wrote this turn on its own: there is no user message before it.
+    const proactive =
+      meta.kind === 'proactive' && !replyTo
+        ? { title: typeof meta.job_title === 'string' ? meta.job_title : '' }
+        : null;
+
     turns.push({
       key: event.id,
       userText: user?.content ?? null,
@@ -100,6 +108,7 @@ export function buildTurns(brain: Brain): Turn[] {
       pushback,
       receipts,
       web: webFromReceipts(receipts),
+      proactive,
     });
   }
 
@@ -116,6 +125,7 @@ export function turnFromResponse(res: ThreadResponse, content: string): Turn {
     pushback: res.pushback_question ?? '',
     receipts: res.receipts.map(fromThreadReceipt),
     web: res.web_context ? { title: res.web_context.title, url: res.web_context.finalUrl } : null,
+    proactive: null,
   };
 }
 
