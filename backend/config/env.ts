@@ -32,6 +32,8 @@ const schema = z.object({
   VAPID_PRIVATE_KEY: optionalString,
   VAPID_SUBJECT: optionalString,
   QSTASH_TOKEN: optionalString,
+  // Region endpoint of your QStash token, e.g. https://qstash-eu-central-1.upstash.io
+  QSTASH_URL: optionalUrl,
   QSTASH_CURRENT_SIGNING_KEY: optionalString,
   QSTASH_NEXT_SIGNING_KEY: optionalString,
   BACKEND_PUBLIC_URL: optionalUrl,
@@ -60,6 +62,7 @@ export const env = {
   vapidPrivateKey: parsed.data.VAPID_PRIVATE_KEY,
   vapidSubject: parsed.data.VAPID_SUBJECT,
   qstashToken: parsed.data.QSTASH_TOKEN,
+  qstashUrl: parsed.data.QSTASH_URL,
   qstashCurrentSigningKey: parsed.data.QSTASH_CURRENT_SIGNING_KEY,
   qstashNextSigningKey: parsed.data.QSTASH_NEXT_SIGNING_KEY,
   backendPublicUrl: parsed.data.BACKEND_PUBLIC_URL,
