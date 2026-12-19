@@ -15,7 +15,15 @@ export interface ComposerHandle {
   prefill: (value: string) => void;
 }
 
+// What the Thread shows while the server is still working.
+export interface PendingSend {
+  content: string;
+  hasUrl: boolean;
+}
+
 interface Props {
+  onPending: (pending: PendingSend) => void;
+  onFailed: () => void;
   onSent: (response: ThreadResponse, content: string) => void;
   ref?: Ref<ComposerHandle>;
 }
@@ -29,7 +37,7 @@ function voiceErrorText(code: string): string | null {
   return `Voice error: ${code}`;
 }
 
-export default function ThreadComposer({ onSent, ref }: Props) {
+export default function ThreadComposer({ onPending, onFailed, onSent, ref }: Props) {
   const [text, setText] = useState('');
   const [url, setUrl] = useState('');
   const [showUrl, setShowUrl] = useState(false);
@@ -57,7 +65,7 @@ export default function ThreadComposer({ onSent, ref }: Props) {
     [],
   );
 
-  // Grow the textarea with its content, up to a cap.
+  // Grow the textarea with its content, up to a cap. Clearing the text shrinks it back.
   useLayoutEffect(() => {
     const el = areaRef.current;
     if (!el) return;
@@ -73,7 +81,8 @@ export default function ThreadComposer({ onSent, ref }: Props) {
     const content = text.trim();
     if (!content || sending) return;
 
-    if (attachedUrl && !/^https?:\/\//i.test(attachedUrl)) {
+    const sentUrl = attachedUrl;
+    if (sentUrl && !/^https?:\/\//i.test(sentUrl)) {
       setError('The URL must start with http:// or https://');
       return;
     }
@@ -81,17 +90,29 @@ export default function ThreadComposer({ onSent, ref }: Props) {
     recRef.current?.stop();
     setSending(true);
     setError(null);
+
+    // Optimistic: clear the composer and show the pending turn right now.
+    setText('');
+    setUrl('');
+    setShowUrl(false);
+    onPending({ content, hasUrl: sentUrl !== '' });
+    areaRef.current?.focus();
+
     try {
       const response = await postThread({
         content,
-        ...(attachedUrl ? { url: attachedUrl } : {}),
+        ...(sentUrl ? { url: sentUrl } : {}),
       });
-      // Clear only after the server accepted it.
-      setText('');
-      setUrl('');
-      setShowUrl(false);
       onSent(response, content);
     } catch (err) {
+      // Rollback: drop the pending turn and give everything back. Nothing is lost.
+      onFailed();
+      // If you already started the next message, the old one goes above it.
+      setText((current) => (current.trim() ? `${content}\n\n${current}` : content));
+      if (sentUrl) {
+        setUrl((current) => (current.trim() ? current : sentUrl));
+        setShowUrl(true);
+      }
       setError(errorMessage(err));
     } finally {
       setSending(false);
@@ -133,13 +154,8 @@ export default function ThreadComposer({ onSent, ref }: Props) {
   }
 
   const banner = error ?? voiceError;
-  const status = sending
-    ? attachedUrl
-      ? 'Reading page & checking rules…'
-      : 'Thinking…'
-    : listening
-      ? 'Listening…'
-      : '';
+  // "Thinking…" now lives in the Thread under your bubble, so the composer only shows the mic state.
+  const status = listening ? 'Listening…' : '';
 
   return (
     <div className="sticky bottom-[calc(var(--nav-h)+0.5rem)] z-10 mb-2">
@@ -161,7 +177,6 @@ export default function ThreadComposer({ onSent, ref }: Props) {
             autoCorrect="off"
             spellCheck={false}
             value={url}
-            readOnly={sending}
             onChange={(e) => setUrl(e.target.value)}
             placeholder="https://..."
             aria-label="Page URL"
@@ -173,7 +188,6 @@ export default function ThreadComposer({ onSent, ref }: Props) {
           ref={areaRef}
           rows={1}
           value={text}
-          readOnly={sending}
           maxLength={10_000}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
@@ -191,17 +205,16 @@ export default function ThreadComposer({ onSent, ref }: Props) {
         <div className="flex items-center gap-1">
           <button
             type="button"
-            disabled={sending}
             aria-expanded={showUrl}
             onClick={() => setShowUrl((v) => !v)}
-            className="min-h-11 rounded-full px-3 text-[13px] font-medium text-muted hover:text-fg disabled:opacity-50"
+            className="min-h-11 rounded-full px-3 text-[13px] font-medium text-muted hover:text-fg"
           >
             {showUrl ? '− URL' : '+ URL'}
           </button>
 
           <span
             role="status"
-            className={`min-w-0 flex-1 truncate text-[13px] ${listening && !sending ? 'text-danger' : 'text-muted'}`}
+            className={`min-w-0 flex-1 truncate text-[13px] ${listening ? 'text-danger' : 'text-muted'}`}
           >
             {status}
           </span>
@@ -210,10 +223,9 @@ export default function ThreadComposer({ onSent, ref }: Props) {
             <button
               type="button"
               onClick={toggleMic}
-              disabled={sending}
               aria-pressed={listening}
               aria-label={listening ? 'Stop voice dictation' : 'Start voice dictation'}
-              className={`grid size-11 shrink-0 place-items-center rounded-full disabled:opacity-50 ${
+              className={`grid size-11 shrink-0 place-items-center rounded-full ${
                 listening ? 'bg-surface-2 text-danger' : 'text-muted hover:text-fg'
               }`}
             >

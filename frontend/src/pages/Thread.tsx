@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { type Brain, type BrainNode, fetchBrain } from '../api/brain.api';
 import { fetchThreadHistory, type ThreadResponse } from '../api/thread.api';
-import ThreadComposer, { type ComposerHandle } from '../components/ThreadComposer';
+import ThreadComposer, { type ComposerHandle, type PendingSend } from '../components/ThreadComposer';
 import ThreadReplyCard from '../components/ThreadReplyCard';
 import { errorMessage } from '../utility/errors';
 import type { NodeStore } from '../utility/nodeStore';
@@ -39,6 +39,8 @@ function oldestCreatedAt(events: Events): string | null {
 export default function Thread(_props: { me: MeState }) {
   const [history, setHistory] = useState<Events>([]);
   const [liveTurns, setLiveTurns] = useState<Turn[]>([]);
+  // The message you just sent, shown instantly while the server is still working.
+  const [pending, setPending] = useState<PendingSend | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderError, setOlderError] = useState<string | null>(null);
@@ -60,7 +62,7 @@ export default function Thread(_props: { me: MeState }) {
     () => [...buildTurnsFromEvents(history), ...liveTurns],
     [history, liveTurns],
   );
-  const hasTurns = turns.length > 0;
+  const hasContent = turns.length > 0 || pending !== null;
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -83,8 +85,9 @@ export default function Thread(_props: { me: MeState }) {
   }, [load]);
 
   // Keep the newest turn right above the composer. Not when older turns are prepended.
+  // Also runs when a pending turn appears or is swapped for the real one.
   useEffect(() => {
-    if (loading || !hasTurns) return;
+    if (loading || !hasContent) return;
     const frame = requestAnimationFrame(() => {
       window.scrollTo({
         top: document.documentElement.scrollHeight,
@@ -93,7 +96,7 @@ export default function Thread(_props: { me: MeState }) {
       scrolled.current = true;
     });
     return () => cancelAnimationFrame(frame);
-  }, [loading, hasTurns, liveTurns.length]);
+  }, [loading, hasContent, liveTurns.length, pending]);
 
   // After older turns are rendered, keep the user looking at the same turn.
   useLayoutEffect(() => {
@@ -137,6 +140,8 @@ export default function Thread(_props: { me: MeState }) {
   );
 
   async function handleSent(response: ThreadResponse, content: string) {
+    // Same batch: the pending turn goes away and the real one appears, so no duplicate bubble.
+    setPending(null);
     setLiveTurns((prev) => [...prev, turnFromResponse(response, content)]);
     setSyncError(null);
     try {
@@ -192,7 +197,7 @@ export default function Thread(_props: { me: MeState }) {
           </div>
         )}
 
-        {!loading && !loadError && turns.length === 0 && (
+        {!loading && !loadError && !hasContent && (
           <div className="flex flex-col items-center py-12 text-center">
             <div className="relative">
               <div aria-hidden className="absolute -inset-4 rounded-full bg-loki opacity-25 blur-2xl" />
@@ -220,10 +225,29 @@ export default function Thread(_props: { me: MeState }) {
         {turns.map((turn) => (
           <ThreadReplyCard key={turn.key} turn={turn} store={store} />
         ))}
+
+        {pending && (
+          <article className="space-y-5" aria-live="polite">
+            <div className="flex justify-end">
+              <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-surface-2 px-4 py-2.5">
+                {pending.content}
+              </div>
+            </div>
+            <div className="flex items-center gap-2 text-xs text-muted">
+              <img src="/icon-192.png" alt="" className="size-4 rounded" />
+              <span className="font-semibold text-fg">Second</span>
+              <span className="animate-pulse text-[13px]">
+                {pending.hasUrl ? 'Reading page & checking rules…' : 'Thinking…'}
+              </span>
+            </div>
+          </article>
+        )}
       </div>
 
       <ThreadComposer
         ref={composer}
+        onPending={setPending}
+        onFailed={() => setPending(null)}
         onSent={(response, content) => void handleSent(response, content)}
       />
     </section>
