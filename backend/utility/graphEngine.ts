@@ -182,7 +182,7 @@ Your answer fields:
 Pinned nodes (is_pinned true) are protected:
 - NEVER use "update" to rewrite the title, summary, trigger_condition or stated_weight of a node where is_pinned is true.
 - If the user says they plan to break, skip or ignore a pinned rule, leave the rule untouched. Put it in referenced_node_ids, optionally lower its revealed_weight only, and ask a blunt pushback_question about it.
-- Use "supersede" on a pinned node only if the user explicitly declares a permanent replacement rule. Planning or admitting to a one-time break is NOT a replacement.
+- NEVER use "supersede" on a pinned node: the server blocks it. If the user wants to replace or drop a pinned rule, leave it untouched, put it in referenced_node_ids, and say in reply that they must unpin it in The Brain first, then tell you the new rule.
 
 Graph signals in the input:
 - activated_nodes are what the graph connects to this message. hops_from_seed 0 is a direct match (shared keywords or the same meaning); 1 to 3 are indirect links. Use an indirect link only when it changes the advice for THIS message, and name the chain.
@@ -349,6 +349,7 @@ function assistantText(meta: Record<string, unknown>, content: string): string {
 }
 
 // The last few conversation events, oldest first. The current message is not saved yet.
+// Level 6.3: overnight sleep logs are bookkeeping, not conversation, so the model never sees them.
 async function loadConversation(
   userId: string,
 ): Promise<{ messages: ChatMessage[]; pastPushbacks: string[] }> {
@@ -360,7 +361,7 @@ async function loadConversation(
     `SELECT source, content, metadata FROM raw_events
       WHERE user_id = $1
         AND source IN ('thread', 'voice', 'import', 'assistant')
-        AND COALESCE(metadata->>'kind', '') <> 'override'
+        AND COALESCE(metadata->>'kind', '') NOT IN ('override', 'sleep_consolidation')
       ORDER BY created_at DESC, (source = 'assistant') DESC, id DESC
       LIMIT ${HISTORY_LIMIT}`,
     [userId],
@@ -922,7 +923,8 @@ export async function expireEdges(client: PoolClient, userId: string, nodeId: st
   );
 }
 
-async function insertEdge(
+// Level 6.3: exported so the sleep job can write "supersedes" history edges too.
+export async function insertEdge(
   client: PoolClient,
   userId: string,
   sourceId: string,
@@ -1239,19 +1241,19 @@ export async function runSaveLoop(
 
       if (!hasText) continue;
 
-      // A "supersede" of a pinned node that says the same thing is a rewrite in disguise.
-      if (
-        target.is_pinned &&
-        normText(action.title) === normText(target.title) &&
-        normText(action.summary) === normText(target.summary)
-      ) {
-        pinnedRefs.add(target.id);
+      // Level 6.3 HARD GUARD: a pinned node is never expired by a supersede, whatever the AI says
+      // and even if the user "declared" a replacement. The user must unpin it in The Brain first.
+      if (target.is_pinned) {
+        console.warn(
+          `[guard] blocked supersede of pinned ${target.node_type} "${target.title}" (${target.id})`,
+        );
+        pinnedRefs.add(target.id); // still shows up as a Receipt, so the user sees it was protected
         continue;
       }
 
       await client.query(
         `UPDATE graph_nodes SET valid_until = NOW(), expired_at = NOW(), updated_at = NOW()
-          WHERE id = $1 AND user_id = $2`,
+          WHERE id = $1 AND user_id = $2 AND is_pinned = FALSE`,
         [target.id, userId],
       );
       await expireEdges(client, userId, target.id);

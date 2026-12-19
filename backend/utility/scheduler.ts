@@ -2,7 +2,7 @@ import { Client } from '@upstash/qstash';
 import { pool } from '../config/db.js';
 import { env } from '../config/env.js';
 
-export type JobKind = 'standing_order' | 'deadline_nudge' | 'one_off';
+export type JobKind = 'standing_order' | 'deadline_nudge' | 'one_off' | 'sleep_consolidation';
 export type Recurrence = 'none' | 'daily' | 'weekly';
 export type JobStatus = 'pending' | 'running' | 'completed' | 'cancelled' | 'failed';
 

@@ -25,6 +25,44 @@ export default function ThreadReplyCard({ turn, store }: { turn: Turn; store: No
     timeStyle: 'short',
   });
 
+  const handoffButton = (
+    <button
+      type="button"
+      onClick={() => void handoff()}
+      className="min-h-11 rounded-full px-4 text-[13px] font-medium text-muted hover:bg-surface-2 hover:text-fg"
+    >
+      {copy === 'copied' ? 'Copied' : copy === 'failed' ? 'Copy failed' : 'Copy Handoff'}
+    </button>
+  );
+
+  // Level 6.3: the quiet overnight log. Compact, no priorities, no question.
+  if (turn.sleep) {
+    const stats = turn.sleep;
+    const line = (['merged', 'linked', 'pruned', 'synthesized'] as const)
+      .filter((key) => stats[key] > 0)
+      .map((key) => `${stats[key]} ${key}`)
+      .join(' · ');
+
+    return (
+      <article className="space-y-3 rounded-2xl border border-line bg-surface p-4">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+          <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[11px] font-medium text-fg">
+            Overnight Sleep Log
+          </span>
+          <span className="tabular-nums">{when}</span>
+        </div>
+
+        {turn.reply && (
+          <p className="whitespace-pre-wrap break-words text-[14px] leading-relaxed">{turn.reply}</p>
+        )}
+
+        {line && <p className="text-[12px] font-medium tabular-nums text-muted">{line}</p>}
+
+        <ReceiptDrawer receipts={turn.receipts} store={store} actions={handoffButton} />
+      </article>
+    );
+  }
+
   return (
     <article className="space-y-5">
       {turn.userText && (
@@ -99,19 +137,7 @@ export default function ThreadReplyCard({ turn, store }: { turn: Turn; store: No
           </div>
         )}
 
-        <ReceiptDrawer
-          receipts={turn.receipts}
-          store={store}
-          actions={
-            <button
-              type="button"
-              onClick={() => void handoff()}
-              className="min-h-11 rounded-full px-4 text-[13px] font-medium text-muted hover:bg-surface-2 hover:text-fg"
-            >
-              {copy === 'copied' ? 'Copied' : copy === 'failed' ? 'Copy failed' : 'Copy Handoff'}
-            </button>
-          }
-        />
+        <ReceiptDrawer receipts={turn.receipts} store={store} actions={handoffButton} />
       </div>
     </article>
   );

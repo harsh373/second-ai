@@ -5,6 +5,7 @@ import { pool } from '../config/db.js';
 import { env } from '../config/env.js';
 import { executeScheduledJob } from '../utility/proactiveRunner.js';
 import { cancelJob, executeUrl } from '../utility/scheduler.js';
+import { ensureNightlySleepJob, runSleepConsolidationForUser } from '../utility/sleepConsolidation.js';
 
 const receiver =
   env.qstashCurrentSigningKey && env.qstashNextSigningKey
@@ -114,4 +115,21 @@ export async function runJobNow(req: Request, res: Response): Promise<void> {
     return;
   }
   res.json(result);
+}
+
+// Level 6.3: runs one overnight consolidation pass right now (force: true skips the idle gate).
+// Writes the quiet log card if something changed. Never sends a push notification.
+export async function runSleepNow(req: Request, res: Response): Promise<void> {
+  const userId = req.userId!;
+  try {
+    const result = await runSleepConsolidationForUser(userId, { force: true });
+    await ensureNightlySleepJob(userId).catch((err: unknown) => {
+      const reason = err instanceof Error ? err.message : String(err);
+      console.warn(`sleep: could not enroll the nightly job: ${reason}`);
+    });
+    res.json(result);
+  } catch (err) {
+    console.error('sleep: manual run failed', err);
+    res.status(502).json({ error: 'The consolidation run failed. Check the backend log.' });
+  }
 }

@@ -1,5 +1,10 @@
 import type { Brain, BrainNode, BrainReceipt } from '../api/brain.api';
-import type { ThreadReceipt, ThreadResponse } from '../api/thread.api';
+import type {
+  HistoryEvent,
+  HistoryReceipt,
+  ThreadReceipt,
+  ThreadResponse,
+} from '../api/thread.api';
 
 export interface TurnReceipt {
   id: string;
@@ -12,6 +17,13 @@ export interface TurnReceipt {
   hops_from_seed: number | null;
   /** Pinned state when the receipt was made (fresh replies only). */
   pinned: boolean | null;
+}
+
+export interface SleepStats {
+  merged: number;
+  linked: number;
+  pruned: number;
+  synthesized: number;
 }
 
 export interface Turn {
@@ -27,6 +39,8 @@ export interface Turn {
   web: { title: string; url: string } | null;
   /** Set when Second started this turn itself, from a scheduled job. */
   proactive: { title: string } | null;
+  /** Set for the quiet overnight consolidation log. */
+  sleep?: SleepStats | null;
 }
 
 const WEB_PREFIX = 'Analyzed web page: ';
@@ -73,13 +87,29 @@ function webFromReceipts(receipts: TurnReceipt[]): Turn['web'] {
   return { title: title || hit.source_url, url: hit.source_url };
 }
 
-export function buildTurns(brain: Brain): Turn[] {
+// Reads the stats the sleep job saved in the event metadata.
+function sleepFromMeta(meta: Record<string, unknown>): SleepStats | null {
+  if (meta.kind !== 'sleep_consolidation') return null;
+  const stats = (meta.stats ?? {}) as Record<string, unknown>;
+  const num = (key: string): number => {
+    const v = stats[key];
+    return typeof v === 'number' && Number.isFinite(v) ? v : 0;
+  };
+  return {
+    merged: num('merged'),
+    linked: num('linked'),
+    pruned: num('pruned'),
+    synthesized: num('synthesized'),
+  };
+}
+
+export function buildTurnsFromEvents(events: Brain['events']): Turn[] {
   const userEvents = new Map(
-    brain.events.filter((e) => e.source !== 'assistant' && e.source !== 'playwright').map((e) => [e.id, e]),
+    events.filter((e) => e.source !== 'assistant' && e.source !== 'playwright').map((e) => [e.id, e]),
   );
 
   const turns: Turn[] = [];
-  for (const event of brain.events) {
+  for (const event of events) {
     if (event.source !== 'assistant') continue;
     const meta = event.metadata;
     const reply = typeof meta.reply === 'string' ? meta.reply.trim() : '';
@@ -99,6 +129,9 @@ export function buildTurns(brain: Brain): Turn[] {
         ? { title: typeof meta.job_title === 'string' ? meta.job_title : '' }
         : null;
 
+    // The overnight consolidation log is also Second-initiated.
+    const sleep = !replyTo ? sleepFromMeta(meta) : null;
+
     turns.push({
       key: event.id,
       userText: user?.content ?? null,
@@ -109,10 +142,26 @@ export function buildTurns(brain: Brain): Turn[] {
       receipts,
       web: webFromReceipts(receipts),
       proactive,
+      sleep,
     });
   }
 
   return turns.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+}
+
+export function buildTurns(brain: Brain): Turn[] {
+  return buildTurnsFromEvents(brain.events);
+}
+
+// Pages from GET /api/thread/history send receipts separately. This puts them back on their events.
+export function eventsWithReceipts(
+  events: HistoryEvent[],
+  receipts: HistoryReceipt[],
+): Brain['events'] {
+  return events.map((e) => ({
+    ...e,
+    receipts: receipts.filter((r) => r.response_event_id === e.id),
+  }));
 }
 
 export function turnFromResponse(res: ThreadResponse, content: string): Turn {
@@ -126,6 +175,7 @@ export function turnFromResponse(res: ThreadResponse, content: string): Turn {
     receipts: res.receipts.map(fromThreadReceipt),
     web: res.web_context ? { title: res.web_context.title, url: res.web_context.finalUrl } : null,
     proactive: null,
+    sleep: null,
   };
 }
 

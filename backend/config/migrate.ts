@@ -155,7 +155,8 @@ const statements = [
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id TEXT NOT NULL,
     node_id UUID NULL,
-    kind TEXT NOT NULL CHECK (kind IN ('standing_order', 'deadline_nudge', 'one_off')),
+    kind TEXT NOT NULL
+      CHECK (kind IN ('standing_order', 'deadline_nudge', 'one_off', 'sleep_consolidation')),
     title TEXT NOT NULL,
     instruction TEXT NOT NULL,
     run_at TIMESTAMPTZ NOT NULL,
@@ -177,6 +178,30 @@ const statements = [
   ),
   `CREATE INDEX IF NOT EXISTS scheduled_jobs_user_status_run_idx
     ON scheduled_jobs (user_id, status, run_at)`,
+
+  // ---- Level 6.3: sleep consolidation ----
+
+  // Old databases only allow three kinds. Drop whatever CHECK lists the kinds, then re-add it.
+  // Existing rows all use the old kinds, so nothing is lost and the new check always passes.
+  `DO $$
+  DECLARE c record;
+  BEGIN
+    FOR c IN
+      SELECT conname FROM pg_constraint
+       WHERE conrelid = 'scheduled_jobs'::regclass
+         AND contype = 'c'
+         AND pg_get_constraintdef(oid) LIKE '%standing_order%'
+    LOOP
+      EXECUTE format('ALTER TABLE scheduled_jobs DROP CONSTRAINT %I', c.conname);
+    END LOOP;
+  END $$`,
+  `ALTER TABLE scheduled_jobs ADD CONSTRAINT scheduled_jobs_kind_check
+    CHECK (kind IN ('standing_order', 'deadline_nudge', 'one_off', 'sleep_consolidation'))`,
+
+  // One live nightly job per user, even if two requests race to create it.
+  `CREATE UNIQUE INDEX IF NOT EXISTS scheduled_jobs_one_sleep_per_user_idx
+    ON scheduled_jobs (user_id)
+    WHERE kind = 'sleep_consolidation' AND status IN ('pending', 'running')`,
 ];
 
 async function migrate(): Promise<void> {

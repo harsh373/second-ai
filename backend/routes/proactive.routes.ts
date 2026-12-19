@@ -4,6 +4,7 @@ import {
   executeWebhook,
   listJobs,
   runJobNow,
+  runSleepNow,
 } from '../controllers/proactive.controller.js';
 import { protect } from '../utility/requireAuth.js';
 
@@ -21,5 +22,6 @@ const router = Router();
 router.get('/api/proactive/jobs', ...protect, listJobs);
 router.delete('/api/proactive/jobs/:id', ...protect, deleteJob);
 router.post('/api/proactive/jobs/:id/run', ...protect, runJobNow);
+router.post('/api/proactive/sleep/run', ...protect, runSleepNow);
 
 export default router;

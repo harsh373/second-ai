@@ -2,7 +2,7 @@ import { Client } from '@upstash/qstash';
 import { pool } from '../config/db.js';
 import { env } from '../config/env.js';
 
-export type JobKind = 'standing_order' | 'deadline_nudge' | 'one_off';
+export type JobKind = 'standing_order' | 'deadline_nudge' | 'one_off' | 'sleep_consolidation';
 export type Recurrence = 'none' | 'daily' | 'weekly';
 export type JobStatus = 'pending' | 'running' | 'completed' | 'cancelled' | 'failed';
 
@@ -40,9 +40,13 @@ const MAX_PENDING_PER_USER = 50;
 
 let client: Client | null = null;
 
+// A token from the EU region only works against the EU endpoint, so baseUrl must be passed.
 function getClient(): Client | null {
   if (!env.qstashToken) return null;
-  client ??= new Client({ token: env.qstashToken });
+  client ??= new Client({
+    token: env.qstashToken,
+    ...(env.qstashUrl ? { baseUrl: env.qstashUrl } : {}),
+  });
   return client;
 }
 
@@ -81,7 +85,9 @@ export async function enqueueJobInQStash(job: {
     return res.messageId;
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
-    console.warn(`scheduler: QStash publish failed for job ${job.id}: ${reason}`);
+    console.warn(
+      `scheduler: QStash publish FAILED for job ${job.id} (endpoint ${env.qstashUrl ?? 'default US'}, target ${url}): ${reason}`,
+    );
     return null;
   }
 }

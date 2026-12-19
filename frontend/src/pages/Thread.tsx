@@ -1,17 +1,48 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { type BrainNode, fetchBrain } from '../api/brain.api';
-import type { ThreadResponse } from '../api/thread.api';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type Brain, type BrainNode, fetchBrain } from '../api/brain.api';
+import { fetchThreadHistory, type ThreadResponse } from '../api/thread.api';
 import ThreadComposer, { type ComposerHandle } from '../components/ThreadComposer';
 import ThreadReplyCard from '../components/ThreadReplyCard';
 import { errorMessage } from '../utility/errors';
 import type { NodeStore } from '../utility/nodeStore';
-import { buildTurns, indexNodes, type Turn, turnFromResponse } from '../utility/threadTurns';
+import {
+  buildTurnsFromEvents,
+  eventsWithReceipts,
+  indexNodes,
+  type Turn,
+  turnFromResponse,
+} from '../utility/threadTurns';
 import type { MeState } from '../utility/useMe';
 
 const STARTERS = ['Untangle my week', 'Find backend internships', 'Check my priorities'];
 
+// GET /api/brain returns at most this many events. Exactly this many means older ones may exist.
+const BRAIN_EVENT_CAP = 20;
+
+type Events = Brain['events'];
+
+// Older pages overlap the newer ones by a few events (same-millisecond ties): drop the repeats.
+function mergeEvents(existing: Events, incoming: Events): Events {
+  const seen = new Set(existing.map((e) => e.id));
+  const fresh = incoming.filter((e) => !seen.has(e.id));
+  return [...fresh, ...existing];
+}
+
+function oldestCreatedAt(events: Events): string | null {
+  let oldest: string | null = null;
+  for (const e of events) {
+    if (oldest === null || Date.parse(e.created_at) < Date.parse(oldest)) oldest = e.created_at;
+  }
+  return oldest;
+}
+
 export default function Thread(_props: { me: MeState }) {
-  const [turns, setTurns] = useState<Turn[]>([]);
+  const [history, setHistory] = useState<Events>([]);
+  const [liveTurns, setLiveTurns] = useState<Turn[]>([]);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [olderError, setOlderError] = useState<string | null>(null);
+
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
@@ -22,6 +53,14 @@ export default function Thread(_props: { me: MeState }) {
 
   const scrolled = useRef(false);
   const composer = useRef<ComposerHandle>(null);
+  // Scroll position taken just before older turns are added, so the page does not jump.
+  const anchor = useRef<{ height: number; top: number } | null>(null);
+
+  const turns = useMemo(
+    () => [...buildTurnsFromEvents(history), ...liveTurns],
+    [history, liveTurns],
+  );
+  const hasTurns = turns.length > 0;
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -29,7 +68,9 @@ export default function Thread(_props: { me: MeState }) {
     try {
       const brain = await fetchBrain();
       setNodes(indexNodes(brain));
-      setTurns(buildTurns(brain));
+      setHistory(brain.events);
+      setLiveTurns([]);
+      setCursor(brain.events.length >= BRAIN_EVENT_CAP ? oldestCreatedAt(brain.events) : null);
     } catch (err) {
       setLoadError(errorMessage(err));
     } finally {
@@ -41,9 +82,9 @@ export default function Thread(_props: { me: MeState }) {
     void load();
   }, [load]);
 
-  // Keep the newest turn right above the composer.
+  // Keep the newest turn right above the composer. Not when older turns are prepended.
   useEffect(() => {
-    if (loading || turns.length === 0) return;
+    if (loading || !hasTurns) return;
     const frame = requestAnimationFrame(() => {
       window.scrollTo({
         top: document.documentElement.scrollHeight,
@@ -52,7 +93,36 @@ export default function Thread(_props: { me: MeState }) {
       scrolled.current = true;
     });
     return () => cancelAnimationFrame(frame);
-  }, [turns.length, loading]);
+  }, [loading, hasTurns, liveTurns.length]);
+
+  // After older turns are rendered, keep the user looking at the same turn.
+  useLayoutEffect(() => {
+    const a = anchor.current;
+    if (!a) return;
+    anchor.current = null;
+    window.scrollTo({ top: a.top + (document.documentElement.scrollHeight - a.height) });
+  }, [history]);
+
+  async function loadOlder() {
+    if (!cursor || loadingOlder) return;
+    setLoadingOlder(true);
+    setOlderError(null);
+    try {
+      const page = await fetchThreadHistory(cursor);
+      anchor.current = {
+        height: document.documentElement.scrollHeight,
+        top: window.scrollY,
+      };
+      setHistory((prev) =>
+        mergeEvents(prev, eventsWithReceipts(page.events, page.receipts)),
+      );
+      setCursor(page.nextCursor);
+    } catch (err) {
+      setOlderError(errorMessage(err));
+    } finally {
+      setLoadingOlder(false);
+    }
+  }
 
   const store: NodeStore = useMemo(
     () => ({
@@ -67,7 +137,7 @@ export default function Thread(_props: { me: MeState }) {
   );
 
   async function handleSent(response: ThreadResponse, content: string) {
-    setTurns((prev) => [...prev, turnFromResponse(response, content)]);
+    setLiveTurns((prev) => [...prev, turnFromResponse(response, content)]);
     setSyncError(null);
     try {
       // New receipts may point at new nodes. Refresh so their controls work.
@@ -102,6 +172,24 @@ export default function Thread(_props: { me: MeState }) {
           <p role="alert" className="rounded-2xl border border-danger px-4 py-2 text-[13px] text-danger">
             {syncError}
           </p>
+        )}
+
+        {!loading && !loadError && cursor && (
+          <div className="flex flex-col items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void loadOlder()}
+              disabled={loadingOlder}
+              className="min-h-11 rounded-full px-4 text-[13px] font-medium text-muted hover:bg-surface-2 hover:text-fg disabled:opacity-60"
+            >
+              {loadingOlder ? 'Loading…' : 'Load older'}
+            </button>
+            {olderError && (
+              <p role="alert" className="text-[13px] text-danger">
+                Could not load older turns: {olderError}
+              </p>
+            )}
+          </div>
         )}
 
         {!loading && !loadError && turns.length === 0 && (

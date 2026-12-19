@@ -1,5 +1,5 @@
 import { api } from './api';
-import type { NodeType } from './brain.api';
+import type { Brain, BrainReceipt, NodeType } from './brain.api';
 
 export type ThreadSource = 'thread' | 'voice' | 'import';
 
@@ -53,5 +53,24 @@ export interface ThreadResponse {
 
 export async function postThread(body: ThreadRequest): Promise<ThreadResponse> {
   const { data } = await api.post<ThreadResponse>('/api/thread', body, { timeout: 90_000 });
+  return data;
+}
+
+// Level 6.3: pagination. Same shapes as The Brain's events and receipts.
+export type HistoryEvent = Omit<Brain['events'][number], 'receipts'>;
+export type HistoryReceipt = BrainReceipt & { response_event_id: string };
+
+export interface ThreadHistory {
+  /** Oldest to newest. */
+  events: HistoryEvent[];
+  receipts: HistoryReceipt[];
+  /** Pass this as "before" to get the next older page. Null when there is nothing older. */
+  nextCursor: string | null;
+}
+
+export async function fetchThreadHistory(before: string, limit = 25): Promise<ThreadHistory> {
+  const { data } = await api.get<ThreadHistory>('/api/thread/history', {
+    params: { before, limit },
+  });
   return data;
 }
