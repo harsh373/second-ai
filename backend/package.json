@@ -8,6 +8,7 @@
     "dev": "tsx watch server.ts",
     "migrate": "tsx config/migrate.ts",
     "typecheck": "tsc",
+    "backfill:embeddings": "tsx scripts/backfillEmbeddings.ts",
     "test:ai": "tsx utility/testDeepSeek.ts",
     "test:loop": "tsx utility/testLoop.ts",
     "test:graph": "tsx utility/testGraph.ts",

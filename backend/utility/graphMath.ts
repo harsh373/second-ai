@@ -8,6 +8,13 @@ const BASE_LAMBDA = 0.03;
 const BASELINE_BOOST = 0.05;
 const DAY_MS = 86_400_000;
 
+// Level 6.2 hybrid seed scoring.
+export const SEMANTIC_MIN = 0.45; // cosine below this is noise and counts as 0
+const W_SEMANTIC = 0.65;
+const W_LEXICAL = 0.25;
+const W_RECENCY = 0.1;
+const RECENCY_TAU_DAYS = 30;
+
 export interface NodeReality {
   effective_weight: number;
   contradiction_gap: number;
@@ -22,6 +29,10 @@ export interface RankedNode extends ScoredNode {
   activation_score: number;
   is_seed: boolean;
   hops_from_seed: number | null;
+  /** Raw cosine similarity to the message. Missing or null when there is no embedding. */
+  semantic_sim?: number | null;
+  /** Seed relevance (semantic + lexical). 0 means this node is not a seed. */
+  seed_score?: number;
 }
 
 export interface PageRankResult {
@@ -67,9 +78,16 @@ export function runPersonalizedPageRank(
   edges: GraphEdge[],
   queryText: string,
   now = new Date(),
-  options: { alpha?: number; iterations?: number; topK?: number } = {},
+  options: {
+    alpha?: number;
+    iterations?: number;
+    topK?: number;
+    /** node id -> cosine similarity to the message. Only nodes that have an embedding. */
+    semantic?: ReadonlyMap<string, number>;
+  } = {},
 ): PageRankResult {
   const { alpha = 0.85, iterations = 10, topK = 10 } = options;
+  const semantic = options.semantic && options.semantic.size > 0 ? options.semantic : undefined;
 
   const active = nodes.filter((n) => n.is_active && !n.valid_until && !n.expired_at);
   const index = new Map(active.map((n, i) => [n.id, i]));
@@ -106,11 +124,46 @@ export function runPersonalizedPageRank(
     const hits = [...query].filter((w) => words.has(w)).length;
     return hits === 0 ? 0 : hits / Math.sqrt(words.size);
   });
-  const raw = scored.map(({ node, effective_weight }, i) => {
-    const boosted =
-      node.is_pinned || node.node_type === 'active_thread' || node.node_type === 'standing_order';
-    return effective_weight * (lexical[i]! + (boosted ? BASELINE_BOOST : 0));
-  });
+
+  // relevance > 0 means "this node matches the message" (a seed).
+  let relevance: number[];
+  let raw: number[];
+
+  if (!semantic) {
+    // Old behaviour, unchanged: keyword overlap plus the baseline boost.
+    relevance = lexical;
+    raw = scored.map(({ node, effective_weight }, i) => {
+      const boosted =
+        node.is_pinned || node.node_type === 'active_thread' || node.node_type === 'standing_order';
+      return effective_weight * (lexical[i]! + (boosted ? BASELINE_BOOST : 0));
+    });
+  } else {
+    relevance = active.map((n, i) => {
+      const lex = Math.min(1, lexical[i]!);
+      const sim = semantic.get(n.id);
+      // No embedding yet for this node: keywords carry the semantic share too.
+      if (sim === undefined) return (W_SEMANTIC + W_LEXICAL) * lex;
+      // Below the threshold counts as 0; above it, rescale to 0..1 so there is no cliff.
+      const sem = sim >= SEMANTIC_MIN ? (sim - SEMANTIC_MIN) / (1 - SEMANTIC_MIN) : 0;
+      return W_SEMANTIC * sem + W_LEXICAL * lex;
+    });
+    const anyMatch = relevance.some((v) => v > 0);
+
+    raw = scored.map(({ node, effective_weight }, i) => {
+      const boosted =
+        node.is_pinned || node.node_type === 'active_thread' || node.node_type === 'standing_order';
+      const days = Math.max(
+        0,
+        (now.getTime() - new Date(node.last_reinforced_at).getTime()) / DAY_MS,
+      );
+      // Recency only helps nodes that already match, so it cannot flood the seed vector.
+      // If nothing matches at all, it decides on its own.
+      const recency =
+        relevance[i]! > 0 || !anyMatch ? W_RECENCY * Math.exp(-days / RECENCY_TAU_DAYS) : 0;
+      return effective_weight * (relevance[i]! + recency + (boosted ? BASELINE_BOOST : 0));
+    });
+  }
+
   const total = raw.reduce((sum, v) => sum + v, 0);
   const p = raw.map((v) => (total > 0 ? v / total : 1 / active.length));
 
@@ -131,8 +184,8 @@ export function runPersonalizedPageRank(
     r = next;
   }
 
-  // Step 3: hops from the nearest keyword match (BFS, up to 3).
-  const hops: (number | null)[] = lexical.map((score) => (score > 0 ? 0 : null));
+  // Step 3: hops from the nearest seed (keyword or meaning match). BFS, up to 3.
+  const hops: (number | null)[] = relevance.map((score) => (score > 0 ? 0 : null));
   let frontier = hops.flatMap((h, i) => (h === 0 ? [i] : []));
 
   for (let depth = 1; depth <= 3; depth++) {
@@ -152,8 +205,10 @@ export function runPersonalizedPageRank(
     .map((s, i) => ({
       ...s,
       activation_score: r[i]!,
-      is_seed: lexical[i]! > 0,
+      is_seed: relevance[i]! > 0,
       hops_from_seed: hops[i] ?? null,
+      semantic_sim: semantic?.get(s.node.id) ?? null,
+      seed_score: relevance[i]!,
     }))
     .filter((s) => s.activation_score > 0)
     .sort((a, b) => b.activation_score - a.activation_score || a.node.id.localeCompare(b.node.id))

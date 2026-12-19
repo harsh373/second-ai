@@ -37,6 +37,14 @@ const schema = z.object({
   QSTASH_CURRENT_SIGNING_KEY: optionalString,
   QSTASH_NEXT_SIGNING_KEY: optionalString,
   BACKEND_PUBLIC_URL: optionalUrl,
+  // Level 6.2: embeddings. All optional: without a key Second falls back to keyword seeds.
+  EMBEDDING_PROVIDER: z.preprocess(
+    (v) => (typeof v === 'string' ? (v.trim() === '' ? undefined : v.trim().toLowerCase()) : v),
+    z.enum(['gemini', 'openai_compat']).default('gemini'),
+  ),
+  EMBEDDING_API_KEY: optionalString,
+  EMBEDDING_MODEL: optionalString,
+  EMBEDDING_BASE_URL: optionalUrl,
 });
 
 const parsed = schema.safeParse(process.env);
@@ -66,4 +74,10 @@ export const env = {
   qstashCurrentSigningKey: parsed.data.QSTASH_CURRENT_SIGNING_KEY,
   qstashNextSigningKey: parsed.data.QSTASH_NEXT_SIGNING_KEY,
   backendPublicUrl: parsed.data.BACKEND_PUBLIC_URL,
+  embeddingProvider: parsed.data.EMBEDDING_PROVIDER,
+  embeddingApiKey: parsed.data.EMBEDDING_API_KEY,
+  embeddingModel:
+    parsed.data.EMBEDDING_MODEL ??
+    (parsed.data.EMBEDDING_PROVIDER === 'gemini' ? 'gemini-embedding-001' : 'text-embedding-3-small'),
+  embeddingBaseUrl: parsed.data.EMBEDDING_BASE_URL,
 };

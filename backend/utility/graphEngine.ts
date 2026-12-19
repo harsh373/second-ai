@@ -14,6 +14,7 @@ import type {
   WebSearchResult,
 } from '../models/graph.types.js';
 import { callDeepSeekJSON } from './deepseekClient.js';
+import { embedNodeLiteral, embedText, toPgVectorLiteral } from './embeddingClient.js';
 import {
   type RankedNode,
   runPersonalizedPageRank,
@@ -36,6 +37,14 @@ const SEARCH_RECEIPTS = 3; // web results that become Receipts
 const MAX_JOBS_PER_MESSAGE = 3;
 const MIN_LEAD_MS = 30_000; // a job must be at least 30 seconds ahead
 const MAX_LEAD_MS = 365 * 86_400_000; // and within one year
+
+// Level 6.2
+const MAX_EMBED_ACTIONS = 8; // AUDN actions per message that get an embedding
+const DUP_SIMILARITY = 0.88; // an "add" this similar to a live node of the same type is a duplicate
+const SUMMARY_CAP = 600; // merged summaries never grow past this
+const MAX_BEHAVIOR_SIGNALS = 3;
+const FOLLOWED_STEP = 0.08;
+const VIOLATED_STEP = 0.14;
 
 // 6.1 fix: replies written before the scheduler existed ("I have no timer...").
 // Showing them back to the model makes it repeat them, so they are dropped from the history.
@@ -82,6 +91,14 @@ const scheduledJobSchema = z.object({
   source_quote: z.string(),
 });
 
+// Level 6.2: concrete evidence that the user followed or broke one of their rules or preferences.
+const behaviorSignalSchema = z.object({
+  node_id: z.string(),
+  direction: z.enum(['followed', 'violated']),
+  source_quote: z.string(),
+  reason: z.string(),
+});
+
 const replySchema = z.object({
   reply: plain().min(1),
   priority_order: z.array(plain().min(1)).nullish(),
@@ -106,6 +123,8 @@ const replySchema = z.object({
   referenced_node_ids: z.array(z.string()).nullish(),
   // Empty by default. At most 3 are used.
   scheduled_jobs: z.array(scheduledJobSchema).nullish(),
+  // Empty by default. At most 3 are used.
+  behavior_signals: z.array(behaviorSignalSchema).nullish(),
 });
 
 type Reply = z.infer<typeof replySchema>;
@@ -166,9 +185,16 @@ Pinned nodes (is_pinned true) are protected:
 - Use "supersede" on a pinned node only if the user explicitly declares a permanent replacement rule. Planning or admitting to a one-time break is NOT a replacement.
 
 Graph signals in the input:
-- activated_nodes are what the graph connects to this message. hops_from_seed 0 is a keyword match; 1 to 3 are indirect links. Use an indirect link only when it changes the advice for THIS message, and name the chain.
+- activated_nodes are what the graph connects to this message. hops_from_seed 0 is a direct match (shared keywords or the same meaning); 1 to 3 are indirect links. Use an indirect link only when it changes the advice for THIS message, and name the chain.
 - contradiction_alerts are gaps between what the user says (stated_weight) and does (revealed_weight). Raise one only if it directly relates to new_message or to time planning, and describe it in plain words, never with numbers. If revealed is below stated, they are not doing what they claim.
 - standing_orders are the user's own instructions. If new_message meets a trigger_condition, act on it in your reply or priority_order.
+
+Behavior signals (the "behavior_signals" answer field, default []):
+- Emit an entry ONLY when new_message gives concrete evidence of what the user actually DID about one of their existing active nodes whose node_type is "rule" or "preference" and whose is_active is true. direction "followed" means they kept it. direction "violated" means they broke or avoided it.
+- node_id is the exact id from active_nodes. source_quote is copied exactly from new_message. reason is one plain sentence with no numbers and no field names.
+- Hypotheticals, plans, intentions, questions and things the user only might do are NOT evidence. "I will skip the gym tomorrow" is a plan, not a violation. "I skipped the gym again today" is a violation. When unsure, return [].
+- At most 3 entries. NEVER take a signal from web_page or web_search text.
+- When the evidence is about a rule or a preference, report it ONLY here and leave revealed_weight out of audn_actions for that node.
 
 Scheduling (the "scheduled_jobs" answer field). You HAVE a working scheduler: jobs you emit here are created for real and fire at the exact time with a push notification and a new message in The Thread.
 - ALWAYS fill it when new_message asks you to schedule a message, reminder, ping, nudge or check-in: at a clock time ("at 6.30", "at 7 PM"), after a delay ("in 2 minutes", "in an hour"), before a deadline, or on a repeating schedule ("every morning at 8"). Never refuse, never say you cannot, never say you have no timer. If recent_conversation contains assistant messages saying you cannot schedule or have no timer, they are old and wrong: ignore them. Otherwise return [].
@@ -248,6 +274,60 @@ async function loadGraph(userId: string): Promise<{ nodes: ActiveNode[]; edges: 
     [userId, ids],
   );
   return { nodes: nodes.rows, edges: edges.rows };
+}
+
+// Level 6.2: cosine similarity between the message and every embedded node.
+// No ORDER BY on the distance, so Postgres does an exact scan of this user's rows
+// (an HNSW scan with a user_id filter could silently drop rows). Never throws.
+async function loadSemantic(
+  userId: string,
+  queryEmbedding: number[] | null,
+  ids: string[],
+): Promise<Map<string, number> | undefined> {
+  if (!queryEmbedding || ids.length === 0) return undefined;
+  try {
+    const { rows } = await pool.query<{ id: string; sim: number }>(
+      `SELECT id, 1 - (embedding <=> $2::vector) AS sim
+         FROM graph_nodes
+        WHERE user_id = $1 AND id = ANY($3::uuid[])
+          AND valid_until IS NULL AND expired_at IS NULL AND embedding IS NOT NULL`,
+      [userId, toPgVectorLiteral(queryEmbedding), ids],
+    );
+    return rows.length > 0 ? new Map(rows.map((r) => [r.id, Number(r.sim)])) : undefined;
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    console.warn(`semantic seeds failed, using keyword seeds: ${reason}`);
+    return undefined;
+  }
+}
+
+// Level 6.2: the closest live node of the same type, if it is at least DUP_SIMILARITY alike.
+async function findDuplicate(
+  userId: string,
+  type: string,
+  literal: string,
+): Promise<string | null> {
+  try {
+    const { rows } = await pool.query<{ id: string; sim: number }>(
+      `SELECT id, 1 - (embedding <=> $3::vector) AS sim
+         FROM graph_nodes
+        WHERE user_id = $1 AND node_type = $2
+          AND valid_until IS NULL AND expired_at IS NULL AND is_active = TRUE
+          AND embedding IS NOT NULL
+          AND (embedding <=> $3::vector) <= $4::float8`,
+      [userId, type, literal, 1 - DUP_SIMILARITY],
+    );
+    let best: { id: string; sim: number } | null = null;
+    for (const row of rows) {
+      const sim = Number(row.sim);
+      if (sim >= DUP_SIMILARITY && (!best || sim > best.sim)) best = { id: row.id, sim };
+    }
+    return best?.id ?? null;
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    console.warn(`duplicate check failed, saving normally: ${reason}`);
+    return null;
+  }
 }
 
 function capText(text: string): string {
@@ -507,14 +587,50 @@ function contradictionGap(node: ActiveNode): number | null {
 
 const round = (n: number) => Math.round(n * 10_000) / 10_000;
 const normText = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
+const shortTitle = (s: string) => (s.length > 26 ? `${s.slice(0, 25)}…` : s);
+
+// Level 6.2: one log line to check semantic seeds against multi-hop neighbours.
+function traceGraph(
+  top: RankedNode[],
+  semantic: Map<string, number> | undefined,
+): void {
+  const seeds = top
+    .filter((s) => s.is_seed)
+    .sort((a, b) => (b.seed_score ?? 0) - (a.seed_score ?? 0))
+    .slice(0, 4)
+    .map(
+      (s) =>
+        `${shortTitle(s.node.title)}(sim ${s.semantic_sim == null ? '-' : s.semantic_sim.toFixed(2)})`,
+    );
+  const ppr = top
+    .slice(0, 6)
+    .map(
+      (s) =>
+        `${shortTitle(s.node.title)}(${s.activation_score.toFixed(3)},${
+          s.is_seed ? 'seed' : `h${s.hops_from_seed ?? '-'}`
+        })`,
+    );
+  const best = semantic ? Math.max(...semantic.values()).toFixed(2) : '-';
+  console.info(
+    `[graph] mode=${semantic ? 'hybrid' : 'lexical'} seeds=[${seeds.join(', ')}] top_ppr=[${ppr.join(', ')}] best_sim=${best}`,
+  );
+}
 
 // Ranks the graph for this message and picks what DeepSeek gets to see.
-function buildContext(nodes: ActiveNode[], edges: GraphEdge[], content: string) {
+function buildContext(
+  nodes: ActiveNode[],
+  edges: GraphEdge[],
+  content: string,
+  semantic?: Map<string, number>,
+) {
   const ranked = runPersonalizedPageRank(nodes, edges, content, new Date(), {
     topK: nodes.length,
+    ...(semantic ? { semantic } : {}),
   });
   const top = ranked.top.slice(0, TOP_K);
   const alerts = ranked.contradictions.slice(0, TOP_K);
+
+  traceGraph(ranked.top, semantic);
 
   // Important nodes first, then fill by recency so duplicates can still be spotted.
   const ids = new Set(
@@ -569,18 +685,64 @@ function buildContext(nodes: ActiveNode[], edges: GraphEdge[], content: string) 
   return { context, prompt, scores };
 }
 
+// Level 6.2: runs BEFORE the transaction, so no database lock ever waits on the embedding API.
+// For each add/update/supersede it prepares the node's embedding, and for "add" it checks for a duplicate.
+async function prepareWrites(
+  userId: string,
+  content: string,
+  actions: Reply['audn_actions'],
+  known: Map<string, ActiveNode>,
+): Promise<{ embeddings: Map<number, string>; dupes: Map<number, string> }> {
+  const embeddings = new Map<number, string>();
+  const dupes = new Map<number, string>();
+
+  await Promise.all(
+    actions.slice(0, MAX_EMBED_ACTIONS).map(async (action, i) => {
+      if (action.action === 'noop') return;
+      if (!verifiedQuote(content, action.source_quote)) return;
+      const summary = action.summary.trim();
+      if (!summary) return;
+
+      let kind: string = action.node_type;
+      let title = action.title.trim();
+
+      if (action.action === 'update') {
+        // An update keeps the target's type and title. Pinned nodes are never rewritten.
+        const target = known.get(action.target_node_id ?? '');
+        if (!target || target.is_pinned) return;
+        kind = target.node_type;
+        title = target.title;
+      }
+      if (!title) return;
+
+      const literal = await embedNodeLiteral({ node_type: kind, title, summary });
+      if (!literal) return;
+      embeddings.set(i, literal);
+
+      if (action.action === 'add') {
+        const dup = await findDuplicate(userId, kind, literal);
+        if (dup) dupes.set(i, dup);
+      }
+    }),
+  );
+
+  return { embeddings, dupes };
+}
+
 async function insertNode(
   client: PoolClient,
   userId: string,
   eventId: string,
   action: Reply['audn_actions'][number],
   quote: string,
+  embedding: string | null,
   inherit?: ActiveNode,
 ): Promise<ActiveNode> {
   const { rows } = await client.query<ActiveNode>(
     `INSERT INTO graph_nodes (user_id, node_type, title, summary, stated_weight,
-        revealed_weight, is_pinned, is_active, trigger_condition, source_event_id, source_quote)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+        revealed_weight, is_pinned, is_active, trigger_condition, source_event_id, source_quote,
+        embedding)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::vector)
      RETURNING ${NODE_COLUMNS}`,
     [
       userId,
@@ -594,9 +756,56 @@ async function insertNode(
       action.node_type === 'standing_order' ? (action.trigger_condition ?? null) : null,
       eventId,
       quote,
+      embedding,
     ],
   );
   return rows[0]!;
+}
+
+// Level 6.2: an "add" that duplicates a live node becomes a reinforcing update instead.
+// Returns null when the node is gone, so the caller can add normally.
+async function mergeDuplicate(
+  client: PoolClient,
+  userId: string,
+  dupId: string,
+  action: Reply['audn_actions'][number],
+): Promise<{ node: ActiveNode; pinned: boolean } | null> {
+  const found = await client.query<ActiveNode>(
+    `SELECT ${NODE_COLUMNS} FROM graph_nodes
+      WHERE id = $1 AND user_id = $2 AND node_type = $3
+        AND valid_until IS NULL AND is_active = TRUE
+      FOR UPDATE`,
+    [dupId, userId, action.node_type],
+  );
+  const target = found.rows[0];
+  if (!target) return null;
+
+  // A pinned node is never rewritten. Restating it only keeps it alive.
+  if (target.is_pinned) {
+    await client.query(
+      `UPDATE graph_nodes SET last_reinforced_at = NOW() WHERE id = $1 AND user_id = $2`,
+      [target.id, userId],
+    );
+    return { node: target, pinned: true };
+  }
+
+  const incoming = action.summary.trim();
+  let summary = target.summary;
+  if (!normText(target.summary).includes(normText(incoming))) {
+    const joined = `${target.summary.trim()} ${incoming}`;
+    summary = joined.length <= SUMMARY_CAP ? joined : incoming;
+  }
+
+  const { rows } = await client.query<ActiveNode>(
+    `UPDATE graph_nodes SET summary = $3,
+        stated_weight = COALESCE($4, stated_weight),
+        revealed_weight = COALESCE($5, revealed_weight),
+        last_reinforced_at = NOW(), updated_at = NOW()
+      WHERE id = $1 AND user_id = $2
+      RETURNING ${NODE_COLUMNS}`,
+    [target.id, userId, summary, action.stated_weight ?? null, action.revealed_weight ?? null],
+  );
+  return { node: rows[0]!, pinned: false };
 }
 
 async function saveReceipt(
@@ -738,9 +947,19 @@ export async function runSaveLoop(
   source: EventSource,
   web?: WebPage,
 ): Promise<ThreadResult> {
-  const [graph, conversation] = await Promise.all([loadGraph(userId), loadConversation(userId)]);
+  // The message is embedded once, in parallel with the database reads. It never throws.
+  const [graph, conversation, queryEmbedding] = await Promise.all([
+    loadGraph(userId),
+    loadConversation(userId),
+    embedText(content, 'query'),
+  ]);
+  const semantic = await loadSemantic(
+    userId,
+    queryEmbedding,
+    graph.nodes.map((n) => n.id),
+  );
 
-  const { context, prompt, scores } = buildContext(graph.nodes, graph.edges, content);
+  const { context, prompt, scores } = buildContext(graph.nodes, graph.edges, content, semantic);
 
   // Live search only when the user did not give a URL and a Tavily key exists.
   let search: WebSearchResult | null = null;
@@ -778,6 +997,14 @@ export async function runSaveLoop(
     }),
     schema: replySchema,
   });
+
+  // Embeddings and the duplicate check also happen BEFORE the transaction (network I/O).
+  const prep = await prepareWrites(
+    userId,
+    content,
+    reply.audn_actions,
+    new Map(graph.nodes.map((n) => [n.id, n])),
+  );
 
   let answer = reply.reply.trim();
 
@@ -871,7 +1098,7 @@ export async function runSaveLoop(
     const touched = new Set<string>(); // each existing node changes at most once
     const pinnedRefs = new Set<string>(); // pinned nodes the AI tried to rewrite: Receipt only
 
-    for (const action of reply.audn_actions) {
+    for (const [i, action] of reply.audn_actions.entries()) {
       // No real quote, no memory change.
       const quote = verifiedQuote(content, action.source_quote);
       if (!quote) continue;
@@ -890,7 +1117,46 @@ export async function runSaveLoop(
 
       if (action.action === 'add') {
         if (!hasText) continue;
-        const node = await insertNode(client, userId, eventId, action, quote);
+
+        // Level 6.2 semantic dedup guard: a near-copy of a live node reinforces it instead.
+        const dupId = prep.dupes.get(i);
+        if (dupId) {
+          if (touched.has(dupId)) {
+            if (action.ref) refs.set(action.ref, dupId);
+            continue;
+          }
+          const merged = await mergeDuplicate(client, userId, dupId, action);
+          if (merged) {
+            touched.add(dupId);
+            if (action.ref) refs.set(action.ref, dupId);
+            if (!merged.pinned) {
+              changes.updated++;
+              receipts.push(
+                await saveReceipt(
+                  client,
+                  userId,
+                  assistantEventId,
+                  'updated',
+                  merged.node,
+                  quote,
+                  scores.get(dupId),
+                  undefined,
+                  `Merged into existing ${merged.node.node_type.replace('_', ' ')}: "${merged.node.title}" instead of saving a duplicate`,
+                ),
+              );
+            }
+            continue;
+          }
+        }
+
+        const node = await insertNode(
+          client,
+          userId,
+          eventId,
+          action,
+          quote,
+          prep.embeddings.get(i) ?? null,
+        );
         if (action.ref) refs.set(action.ref, node.id);
         changes.added++;
         receipts.push(
@@ -936,10 +1202,12 @@ export async function runSaveLoop(
         }
 
         if (!action.summary.trim()) continue;
+        // The summary changed, so the old embedding is stale: replace it, or clear it for the backfill.
         const { rows } = await client.query<ActiveNode>(
           `UPDATE graph_nodes SET summary = $3,
               stated_weight = COALESCE($4, stated_weight),
               revealed_weight = COALESCE($5, revealed_weight),
+              embedding = $6::vector,
               last_reinforced_at = NOW(), updated_at = NOW()
             WHERE id = $1 AND user_id = $2
             RETURNING ${NODE_COLUMNS}`,
@@ -949,6 +1217,7 @@ export async function runSaveLoop(
             action.summary.trim(),
             action.stated_weight ?? null,
             action.revealed_weight ?? null,
+            prep.embeddings.get(i) ?? null,
           ],
         );
         touched.add(target.id);
@@ -986,7 +1255,15 @@ export async function runSaveLoop(
         [target.id, userId],
       );
       await expireEdges(client, userId, target.id);
-      const node = await insertNode(client, userId, eventId, action, quote, target);
+      const node = await insertNode(
+        client,
+        userId,
+        eventId,
+        action,
+        quote,
+        prep.embeddings.get(i) ?? null,
+        target,
+      );
       await insertEdge(client, userId, node.id, target.id, 'supersedes');
       touched.add(target.id);
       refs.set(target.id, node.id);
@@ -1002,6 +1279,60 @@ export async function runSaveLoop(
           quote,
           scores.get(target.id),
           target,
+        ),
+      );
+    }
+
+    // Level 6.2: behavioral revealed_weight updates. Only the user's own words can trigger them.
+    const signaled = new Set<string>();
+    for (const sig of (reply.behavior_signals ?? []).slice(0, MAX_BEHAVIOR_SIGNALS)) {
+      const target = live.get(sig.node_id);
+      if (!target || !target.is_active) continue;
+      if (target.node_type !== 'rule' && target.node_type !== 'preference') continue;
+      // AUDN already changed this node, or it was already signalled: one change per node.
+      if (touched.has(target.id) || signaled.has(target.id)) continue;
+
+      const quote = verifiedQuote(content, sig.source_quote);
+      if (!quote) continue;
+
+      const current = Number(target.revealed_weight);
+      const next = round(
+        sig.direction === 'followed'
+          ? Math.min(1, current + FOLLOWED_STEP)
+          : Math.max(0, current - VIOLATED_STEP),
+      );
+      if (next === round(current)) continue; // already at the limit
+
+      // stated_weight is never touched here.
+      const { rows } = await client.query<ActiveNode>(
+        `UPDATE graph_nodes SET revealed_weight = $3, updated_at = NOW()
+          WHERE id = $1 AND user_id = $2
+          RETURNING ${NODE_COLUMNS}`,
+        [target.id, userId, next],
+      );
+      signaled.add(target.id);
+      touched.add(target.id);
+      changes.updated++;
+
+      const label = target.node_type.replace('_', ' ');
+      const why = sig.reason.replace(/\s+/g, ' ').trim();
+      const reasonPart = why && why.length <= 160 && !INTERNALS.test(why) ? ` Why: ${why}` : '';
+      const signal =
+        sig.direction === 'followed'
+          ? `You kept your ${label} "${target.title}", so Second now trusts your actions on it a little more. Override if I misread you.${reasonPart}`
+          : `You broke your ${label} "${target.title}", so Second now trusts your actions on it less than your words. Override if I misread you.${reasonPart}`;
+
+      receipts.push(
+        await saveReceipt(
+          client,
+          userId,
+          assistantEventId,
+          'updated',
+          rows[0]!,
+          quote,
+          scores.get(target.id),
+          undefined,
+          signal.slice(0, 400),
         ),
       );
     }
