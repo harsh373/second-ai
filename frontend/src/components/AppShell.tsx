@@ -102,7 +102,7 @@ export default function AppShell({ tab, onTabChange, me, children }: Props) {
 
   return (
     <div className="flex min-h-dvh flex-col">
-      <div className="glass sticky top-0 z-20 border-b border-line pt-[env(safe-area-inset-top)]">
+      <div className="liquid-bar sticky top-0 z-20 border-x-0 border-t-0 pt-[env(safe-area-inset-top)] backdrop-blur-2xl backdrop-saturate-[1.8]">
         <header className="mx-auto flex h-14 max-w-2xl items-center justify-between gap-2 px-4">
           <div className="flex items-center gap-2">
             <img src="/icon-192.png" alt="" className="size-6 rounded-md" />
@@ -163,7 +163,7 @@ export default function AppShell({ tab, onTabChange, me, children }: Props) {
       <nav
         role="tablist"
         aria-label="Sections"
-        className="glass fixed inset-x-0 bottom-0 z-20 flex h-[var(--nav-h)] border-t border-line pb-[env(safe-area-inset-bottom)] md:hidden"
+        className="liquid-bar fixed inset-x-0 bottom-0 z-20 flex h-[var(--nav-h)] border-x-0 border-b-0 pb-[env(safe-area-inset-bottom)] backdrop-blur-2xl backdrop-saturate-[1.8] md:hidden"
       >
         {TABS.map((t) => {
           const active = t.id === tab;

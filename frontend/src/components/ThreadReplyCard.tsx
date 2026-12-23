@@ -5,6 +5,8 @@ import { type NodeStore, turnHasContradiction } from '../utility/nodeStore';
 import type { Turn } from '../utility/threadTurns';
 import ReceiptDrawer from './ReceiptDrawer';
 
+const EYEBROW = 'text-[11px] font-semibold uppercase tracking-wider text-muted';
+
 export default function ThreadReplyCard({ turn, store }: { turn: Turn; store: NodeStore }) {
   const [copy, setCopy] = useState<'idle' | 'copied' | 'failed'>('idle');
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -25,14 +27,39 @@ export default function ThreadReplyCard({ turn, store }: { turn: Turn; store: No
     timeStyle: 'short',
   });
 
-  const handoffButton = (
-    <button
-      type="button"
-      onClick={() => void handoff()}
-      className="min-h-11 rounded-full px-4 text-[13px] font-medium text-muted hover:bg-surface-2 hover:text-fg"
-    >
-      {copy === 'copied' ? 'Copied' : copy === 'failed' ? 'Copy failed' : 'Copy Handoff'}
-    </button>
+  const copyButton = (
+    <div className="flex items-center">
+      <span role="status" className={copy === 'idle' ? 'sr-only' : 'text-[12px] text-muted'}>
+        {copy === 'copied' ? 'Copied' : copy === 'failed' ? 'Copy failed' : ''}
+      </span>
+      <button
+        type="button"
+        onClick={() => void handoff()}
+        aria-label="Copy handoff"
+        title="Copy handoff"
+        className="grid size-11 place-items-center rounded-full text-muted hover:text-fg"
+      >
+        <svg
+          viewBox="0 0 24 24"
+          className="size-4"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden
+        >
+          {copy === 'copied' ? (
+            <path d="M20 6 9 17l-5-5" />
+          ) : (
+            <>
+              <rect x="9" y="9" width="12" height="12" rx="2.5" />
+              <path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
+            </>
+          )}
+        </svg>
+      </button>
+    </div>
   );
 
   // Level 6.3: the quiet overnight log. Compact, no priorities, no question.
@@ -44,11 +71,9 @@ export default function ThreadReplyCard({ turn, store }: { turn: Turn; store: No
       .join(' · ');
 
     return (
-      <article className="space-y-3 rounded-2xl border border-line bg-surface p-4">
+      <article className="space-y-2">
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
-          <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[11px] font-medium text-fg">
-            Overnight Sleep Log
-          </span>
+          <span className={EYEBROW}>Overnight Sleep Log</span>
           <span className="tabular-nums">{when}</span>
         </div>
 
@@ -58,7 +83,7 @@ export default function ThreadReplyCard({ turn, store }: { turn: Turn; store: No
 
         {line && <p className="text-[12px] font-medium tabular-nums text-muted">{line}</p>}
 
-        <ReceiptDrawer receipts={turn.receipts} store={store} actions={handoffButton} />
+        <ReceiptDrawer receipts={turn.receipts} store={store} actions={copyButton} />
       </article>
     );
   }
@@ -67,7 +92,7 @@ export default function ThreadReplyCard({ turn, store }: { turn: Turn; store: No
     <article className="space-y-5">
       {turn.userText && (
         <div className="flex justify-end">
-          <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-surface-2 px-4 py-2.5">
+          <div className="liquid-bubble max-w-[85%] whitespace-pre-wrap break-words rounded-3xl rounded-br-lg px-4 py-2.5">
             {turn.userText}
           </div>
         </div>
@@ -77,11 +102,7 @@ export default function ThreadReplyCard({ turn, store }: { turn: Turn; store: No
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
           <img src="/icon-192.png" alt="" className="size-4 rounded" />
           <span className="font-semibold text-fg">Second</span>
-          {turn.proactive && (
-            <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[11px] font-medium">
-              Scheduled
-            </span>
-          )}
+          {turn.proactive && <span className={EYEBROW}>Scheduled</span>}
           <span className="tabular-nums">{when}</span>
           {turn.proactive?.title && (
             <span className="min-w-0 break-words">· {turn.proactive.title}</span>
@@ -91,32 +112,30 @@ export default function ThreadReplyCard({ turn, store }: { turn: Turn; store: No
         {turn.reply && <p className="whitespace-pre-wrap break-words leading-relaxed">{turn.reply}</p>}
 
         {turn.web && (
-          <p className="break-words text-[13px] text-muted">
-            Page staged:{' '}
+          <div className="liquid-bubble flex w-fit max-w-full items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px]">
+            <span className="shrink-0 text-muted">Page staged</span>
             {webHref ? (
               <a
                 href={webHref}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="font-medium text-fg underline"
+                className="min-w-0 truncate font-medium text-fg underline"
               >
                 {turn.web.title}
               </a>
             ) : (
-              <span className="font-medium text-fg">{turn.web.title}</span>
+              <span className="min-w-0 truncate font-medium text-fg">{turn.web.title}</span>
             )}
-          </p>
+          </div>
         )}
 
         {turn.priorities.length > 0 && (
-          <div className="rounded-2xl border border-line bg-surface p-4">
-            <h2 className="mb-3 text-[11px] font-semibold uppercase tracking-wider text-muted">
-              Priority order
-            </h2>
-            <ol className="space-y-3">
+          <div className="space-y-2">
+            <h2 className={EYEBROW}>Priorities</h2>
+            <ol className="space-y-2 pl-1">
               {turn.priorities.slice(0, 5).map((item, i) => (
                 <li key={i} className="flex gap-3">
-                  <span className="w-4 shrink-0 font-semibold tabular-nums text-muted">{i + 1}</span>
+                  <span className="w-4 shrink-0 font-semibold tabular-nums text-loki">{i + 1}</span>
                   <span className="min-w-0 break-words">{item}</span>
                 </li>
               ))}
@@ -125,19 +144,13 @@ export default function ThreadReplyCard({ turn, store }: { turn: Turn; store: No
         )}
 
         {turn.pushback && (
-          <div className={`border-l-2 py-1 pl-4 ${contradiction ? 'border-danger' : 'border-loki'}`}>
-            <h2
-              className={`mb-1 text-[11px] font-semibold uppercase tracking-wider ${
-                contradiction ? 'text-danger' : 'text-muted'
-              }`}
-            >
-              Answer this
-            </h2>
-            <p className="font-medium">{turn.pushback}</p>
+          <div className={`border-l-2 pl-3 ${contradiction ? 'border-danger' : 'border-loki'}`}>
+            <h2 className={EYEBROW}>Answer this</h2>
+            <p className="break-words font-medium">{turn.pushback}</p>
           </div>
         )}
 
-        <ReceiptDrawer receipts={turn.receipts} store={store} actions={handoffButton} />
+        <ReceiptDrawer receipts={turn.receipts} store={store} actions={copyButton} />
       </div>
     </article>
   );

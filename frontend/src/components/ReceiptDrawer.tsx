@@ -119,7 +119,7 @@ function ReceiptCard({ receipt, store }: { receipt: TurnReceipt; store: NodeStor
   }
 
   return (
-    <li className="space-y-3 rounded-2xl border border-line bg-surface p-4 text-sm">
+    <li className="space-y-3 p-4 text-sm">
       <p className={isNuked ? 'text-muted line-through' : ''}>{receipt.signal_summary}</p>
 
       <div className="flex flex-wrap gap-1.5 empty:hidden">
@@ -155,7 +155,7 @@ function ReceiptCard({ receipt, store }: { receipt: TurnReceipt; store: NodeStor
         ))}
 
       {node && !isNuked && (
-        <div className="rounded-xl bg-surface-2 px-3 py-2 text-[13px]">
+        <div className="text-[13px]">
           <p className="font-semibold">{node.title}</p>
           <p className="mt-0.5 text-muted">{node.summary}</p>
           <p className="mt-1 tabular-nums text-muted">
@@ -169,7 +169,7 @@ function ReceiptCard({ receipt, store }: { receipt: TurnReceipt; store: NodeStor
       )}
 
       {node && !isNuked && !editing && (
-        <div className="flex flex-wrap gap-1 border-t border-line pt-2">
+        <div className="-ml-3 flex flex-wrap gap-1">
           <button type="button" className={BTN} disabled={busy !== null} onClick={togglePin}>
             {busy === 'pin' ? '…' : node.is_pinned ? 'Unpin' : 'Pin'}
           </button>
@@ -246,7 +246,7 @@ export default function ReceiptDrawer({
 }: {
   receipts: TurnReceipt[];
   store: NodeStore;
-  /** Extra buttons shown on the same row as the Receipts pill. */
+  /** Extra buttons shown at the right end of the footer row. */
   actions?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -254,29 +254,31 @@ export default function ReceiptDrawer({
   const count = receipts.length;
 
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
+    <div className="space-y-2">
+      <div className="flex min-h-11 items-center gap-2">
         {count > 0 && (
           <button
             type="button"
             aria-expanded={open}
             onClick={() => setOpen((v) => !v)}
-            className="inline-flex min-h-11 items-center gap-2 rounded-full border border-line bg-surface px-4 text-[13px] font-medium hover:bg-surface-2"
+            className="inline-flex min-h-11 items-center gap-2 text-[12px] text-muted hover:text-fg"
           >
             <span className="tabular-nums">
-              {count} Receipt{count === 1 ? '' : 's'}
+              {count} source{count === 1 ? '' : 's'} <span aria-hidden>{open ? '▴' : '▾'}</span>
             </span>
-            {contradiction && <span className="text-danger">Contradiction</span>}
-            <span aria-hidden className="text-muted">
-              {open ? '▴' : '▾'}
-            </span>
+            {contradiction && (
+              <span className="inline-flex items-center gap-1 text-danger">
+                <span aria-hidden className="size-1.5 rounded-full bg-danger" />
+                tension
+              </span>
+            )}
           </button>
         )}
-        {actions}
+        <div className="-mr-3 ml-auto">{actions}</div>
       </div>
 
       {open && count > 0 && (
-        <ul className="space-y-3">
+        <ul className="liquid-glass divide-y divide-line overflow-hidden rounded-2xl">
           {receipts.map((r) => (
             <ReceiptCard key={r.id} receipt={r} store={store} />
           ))}

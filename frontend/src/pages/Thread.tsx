@@ -154,7 +154,7 @@ export default function Thread(_props: { me: MeState }) {
 
   return (
     <section className="flex flex-1 flex-col">
-      <div className="flex-1 space-y-10 pb-6">
+      <div className="flex-1 space-y-10 pb-8">
         {loading && <p className="animate-pulse text-center text-muted">Loading your thread…</p>}
 
         {loadError && (
@@ -213,7 +213,7 @@ export default function Thread(_props: { me: MeState }) {
                   key={starter}
                   type="button"
                   onClick={() => composer.current?.prefill(starter)}
-                  className="min-h-11 rounded-full border border-line bg-surface px-4 text-[13px] font-medium hover:bg-surface-2"
+                  className="liquid-bubble min-h-11 rounded-full px-4 text-[13px] font-medium"
                 >
                   {starter}
                 </button>
@@ -229,7 +229,7 @@ export default function Thread(_props: { me: MeState }) {
         {pending && (
           <article className="space-y-5" aria-live="polite">
             <div className="flex justify-end">
-              <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-surface-2 px-4 py-2.5">
+              <div className="liquid-bubble max-w-[85%] whitespace-pre-wrap break-words rounded-3xl rounded-br-lg px-4 py-2.5">
                 {pending.content}
               </div>
             </div>

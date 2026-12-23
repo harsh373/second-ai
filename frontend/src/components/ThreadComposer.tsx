@@ -154,21 +154,19 @@ export default function ThreadComposer({ onPending, onFailed, onSent, ref }: Pro
   }
 
   const banner = error ?? voiceError;
-  // "Thinking…" now lives in the Thread under your bubble, so the composer only shows the mic state.
-  const status = listening ? 'Listening…' : '';
 
   return (
     <div className="sticky bottom-[calc(var(--nav-h)+0.5rem)] z-10 mb-2">
       {banner && (
         <p
           role="alert"
-          className="glass mb-2 rounded-2xl border border-danger px-4 py-2 text-[13px] text-danger"
+          className="liquid-glass mb-2 rounded-2xl border-danger px-4 py-2 text-[13px] text-danger"
         >
           {banner}
         </p>
       )}
 
-      <div className="glass rounded-2xl border border-line p-2 shadow-lg focus-within:border-loki focus-within:ring-2 focus-within:ring-loki-tint">
+      <div className="liquid-bar rounded-3xl p-1.5 focus-within:border-loki">
         {showUrl && (
           <input
             type="text"
@@ -180,44 +178,60 @@ export default function ThreadComposer({ onPending, onFailed, onSent, ref }: Pro
             onChange={(e) => setUrl(e.target.value)}
             placeholder="https://..."
             aria-label="Page URL"
-            className="mb-1 w-full rounded-xl bg-surface-2 px-3 py-2 text-base outline-none transition-all duration-150 ease-out starting:-translate-y-1 starting:opacity-0"
+            className="block w-full bg-transparent px-3 py-2 text-base outline-none transition-all duration-150 ease-out starting:-translate-y-1 starting:opacity-0"
           />
         )}
 
-        <textarea
-          ref={areaRef}
-          rows={1}
-          value={text}
-          maxLength={10_000}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              void submit();
-            }
-          }}
-          placeholder="Dump it here…"
-          title="Ctrl/Cmd + Enter to send"
-          aria-label="Message"
-          className="block w-full resize-none bg-transparent px-2 py-2 text-base outline-none"
-        />
+        {/* Always mounted so screen readers announce it. */}
+        <span
+          role="status"
+          className={listening ? 'block px-3 pt-1 text-[12px] text-danger' : 'sr-only'}
+        >
+          {listening ? 'Listening…' : ''}
+        </span>
 
-        <div className="flex items-center gap-1">
+        <div className="flex items-end gap-0.5">
+          <textarea
+            ref={areaRef}
+            rows={1}
+            value={text}
+            maxLength={10_000}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                void submit();
+              }
+            }}
+            placeholder="Dump it here…"
+            title="Ctrl/Cmd + Enter to send"
+            aria-label="Message"
+            className="block min-w-0 flex-1 resize-none bg-transparent px-3 py-2.5 text-base leading-6 outline-none"
+          />
+
           <button
             type="button"
             aria-expanded={showUrl}
+            aria-label={showUrl ? 'Remove URL' : 'Add URL'}
             onClick={() => setShowUrl((v) => !v)}
-            className="min-h-11 rounded-full px-3 text-[13px] font-medium text-muted hover:text-fg"
+            className={`grid size-11 shrink-0 place-items-center rounded-full ${
+              showUrl ? 'text-loki' : 'text-muted hover:text-fg'
+            }`}
           >
-            {showUrl ? '− URL' : '+ URL'}
+            <svg
+              viewBox="0 0 24 24"
+              className="size-5"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden
+            >
+              <path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7" />
+              <path d="M14 11a5 5 0 0 0-7.500-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" />
+            </svg>
           </button>
-
-          <span
-            role="status"
-            className={`min-w-0 flex-1 truncate text-[13px] ${listening ? 'text-danger' : 'text-muted'}`}
-          >
-            {status}
-          </span>
 
           {SpeechCtor && (
             <button
