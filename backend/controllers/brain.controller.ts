@@ -22,6 +22,7 @@ export async function getBrain(req: Request, res: Response): Promise<void> {
     ),
     pool.query<RawEvent>(
       `SELECT * FROM raw_events WHERE user_id = $1
+        AND COALESCE(metadata->>'kind', '') <> 'mcp_work_log'
         ORDER BY created_at DESC, (source = 'assistant') DESC
         LIMIT 20`,
       [userId],

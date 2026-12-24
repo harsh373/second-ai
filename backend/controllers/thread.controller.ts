@@ -81,6 +81,7 @@ export async function getThreadHistory(req: Request, res: Response): Promise<voi
             metadata, created_at
        FROM raw_events
       WHERE user_id = $1
+        AND COALESCE(metadata->>'kind', '') <> 'mcp_work_log'
         AND ($2::timestamptz IS NULL OR created_at <= $2::timestamptz + INTERVAL '1 millisecond')
       ORDER BY created_at DESC, (source = 'assistant') DESC, id DESC
       LIMIT $3`,

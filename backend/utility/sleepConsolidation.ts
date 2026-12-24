@@ -8,9 +8,17 @@ import { type ActiveNode, expireEdges, insertEdge, NODE_COLUMNS, plain } from '.
 import { runPersonalizedPageRank } from './graphMath.js';
 import { SECOND_SYSTEM_PROMPT } from './prompt.js';
 import { enqueueJobInQStash, scheduleJob, setQstashMessageId } from './scheduler.js';
+import {
+  applyWork,
+  DUP_SIMILARITY,
+  EMPTY_WORK,
+  hasNearDuplicate,
+  planWork,
+  UNCONSOLIDATED_LOG,
+  type WorkPlan,
+} from './workLogs.js';
 
 const LOAD_LIMIT = 500;
-const DUP_SIMILARITY = 0.88;
 const MAX_DUP_PAIRS = 8;
 const MAX_MERGES = 4;
 const MAX_NEW_EDGES = 3;
@@ -34,6 +42,7 @@ export interface SleepResult {
   linked: number;
   pruned: number;
   synthesized: number;
+  workSynced: number;
   logEventId: string | null;
 }
 
@@ -107,18 +116,22 @@ export async function ensureNightlySleepJob(userId: string): Promise<void> {
 // Activity gate
 // ---------------------------------------------------------------------------
 
-// True when the user wrote at least one message since the last consolidation run (or in 24h).
+// True when the user wrote a message since the last consolidation run (or in 24h),
+// or when an AI work log is still waiting.
 async function hasNewActivity(userId: string): Promise<boolean> {
   const { rows } = await pool.query<{ active: boolean }>(
-    `SELECT EXISTS (
-       SELECT 1 FROM raw_events
-        WHERE user_id = $1
-          AND source IN ('thread', 'voice', 'import')
-          AND COALESCE(metadata->>'kind', '') <> 'override'
-          AND created_at > COALESCE(
-            (SELECT MAX(last_run_at) FROM scheduled_jobs
-              WHERE user_id = $1 AND kind = 'sleep_consolidation'),
-            NOW() - INTERVAL '24 hours')
+    `SELECT (
+       EXISTS (
+         SELECT 1 FROM raw_events
+          WHERE user_id = $1
+            AND source IN ('thread', 'voice')
+            AND COALESCE(metadata->>'kind', '') <> 'override'
+            AND created_at > COALESCE(
+              (SELECT MAX(last_run_at) FROM scheduled_jobs
+                WHERE user_id = $1 AND kind = 'sleep_consolidation'),
+              NOW() - INTERVAL '24 hours')
+       )
+       OR EXISTS (SELECT 1 FROM raw_events WHERE user_id = $1 AND ${UNCONSOLIDATED_LOG})
      ) AS active`,
     [userId],
   );
@@ -184,23 +197,6 @@ async function findDuplicatePairs(userId: string): Promise<{ a: string; b: strin
     [userId, 1 - DUP_SIMILARITY, MAX_DUP_PAIRS],
   );
   return rows.map((r) => ({ a: r.a_id, b: r.b_id }));
-}
-
-async function hasNearDuplicate(userId: string, type: string, literal: string): Promise<boolean> {
-  try {
-    const { rowCount } = await pool.query(
-      `SELECT 1 FROM graph_nodes
-        WHERE user_id = $1 AND node_type = $2
-          AND valid_until IS NULL AND expired_at IS NULL
-          AND embedding IS NOT NULL
-          AND (embedding <=> $3::vector) <= $4::float8
-        LIMIT 1`,
-      [userId, type, literal, 1 - DUP_SIMILARITY],
-    );
-    return (rowCount ?? 0) > 0;
-  } catch {
-    return false;
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -526,6 +522,7 @@ async function applyPlan(
   userId: string,
   pruneIds: Set<string>,
   plan: DreamPlan,
+  work: WorkPlan,
 ): Promise<SleepResult> {
   const client = await pool.connect();
   try {
@@ -697,9 +694,12 @@ async function applyPlan(
       }
     }
 
-    // 5. Quiet log: only when something really changed. No push notification, ever.
+    // 5. AI work logs.
+    const workResult = await applyWork(client, userId, work);
+
+    // 6. Quiet log: only when something really changed. No push notification, ever.
     let logEventId: string | null = null;
-    if (merged + linked + pruned + synthesized > 0) {
+    if (merged + linked + pruned + synthesized > 0 || workResult.processed) {
       const executedAsPlanned =
         merged === plan.merges.length &&
         linked === plan.edges.length &&
@@ -713,6 +713,13 @@ async function applyPlan(
       if (pruned > 0) {
         parts.push(`Cleared ${plural(pruned, 'stale note')} nothing had touched in ${STALE_DAYS} days.`);
       }
+      if (parts.length === 0) {
+        parts.push(
+          workResult.synced > 0
+            ? `Saved ${plural(workResult.synced, 'item')} from your AI work to the graph.`
+            : "Nothing from today's AI work needed saving to the graph.",
+        );
+      }
       const summary = parts.join(' ').slice(0, 600);
 
       const event = await client.query<{ id: string }>(
@@ -724,7 +731,9 @@ async function applyPlan(
           JSON.stringify({
             kind: 'sleep_consolidation',
             reply: summary,
-            stats: { merged, linked, pruned, synthesized },
+            work_digest: work.digest,
+            sources_synced: work.sources,
+            stats: { merged, linked, pruned, synthesized, work_synced: workResult.synced },
           }),
         ],
       );
@@ -737,10 +746,25 @@ async function applyPlan(
           [userId, logEventId, r.nodeId, r.signal],
         );
       }
+      for (const r of workResult.receipts) {
+        await client.query(
+          `INSERT INTO receipts (user_id, response_event_id, node_id, signal_summary, verbatim_quote)
+           VALUES ($1, $2, $3, $4, $5)`,
+          [userId, logEventId, r.nodeId, r.signal, r.quote],
+        );
+      }
     }
 
     await client.query('COMMIT');
-    return { status: 'completed', merged, linked, pruned, synthesized, logEventId };
+    return {
+      status: 'completed',
+      merged,
+      linked,
+      pruned,
+      synthesized,
+      workSynced: workResult.synced,
+      logEventId,
+    };
   } catch (err) {
     await client.query('ROLLBACK').catch(() => undefined);
     throw err;
@@ -761,7 +785,15 @@ export async function runSleepConsolidationForUser(
 
   if (!force && !(await hasNewActivity(userId))) {
     console.info(`[sleep] user=${userId} skipped_idle`);
-    return { status: 'skipped_idle', merged: 0, linked: 0, pruned: 0, synthesized: 0, logEventId: null };
+    return {
+      status: 'skipped_idle',
+      merged: 0,
+      linked: 0,
+      pruned: 0,
+      synthesized: 0,
+      workSynced: 0,
+      logEventId: null,
+    };
   }
 
   const [graph, staleIds, pairs] = await Promise.all([
@@ -772,10 +804,17 @@ export async function runSleepConsolidationForUser(
   const pruneIds = new Set(staleIds);
 
   const plan = await planDream(userId, graph.nodes, graph.edges, pairs, pruneIds);
-  const result = await applyPlan(userId, pruneIds, plan);
+  // A problem in the work log pass must never stop normal graph hygiene.
+  const work = await planWork(userId).catch((err: unknown) => {
+    console.warn(`[sleep] work logs skipped: ${err instanceof Error ? err.message : err}`);
+    return EMPTY_WORK;
+  });
+  // A thread that was just worked on is not stale.
+  for (const u of work.updates) if (u.threadId) pruneIds.delete(u.threadId);
+  const result = await applyPlan(userId, pruneIds, plan, work);
 
   console.info(
-    `[sleep] user=${userId} llm=${plan.llm} merged=${result.merged} linked=${result.linked} pruned=${result.pruned} synthesized=${result.synthesized}`,
+    `[sleep] user=${userId} llm=${plan.llm} merged=${result.merged} linked=${result.linked} pruned=${result.pruned} synthesized=${result.synthesized} work=${result.workSynced}`,
   );
   return result;
 }

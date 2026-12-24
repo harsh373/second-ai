@@ -62,26 +62,48 @@ export default function ThreadReplyCard({ turn, store }: { turn: Turn; store: No
     </div>
   );
 
-  // Level 6.3: the quiet overnight log. Compact, no priorities, no question.
+  // Level 6.3 / 7.1: the quiet overnight log. Compact, no priorities, no question.
   if (turn.sleep) {
-    const stats = turn.sleep;
-    const line = (['merged', 'linked', 'pruned', 'synthesized'] as const)
-      .filter((key) => stats[key] > 0)
-      .map((key) => `${stats[key]} ${key}`)
-      .join(' · ');
+    const sleep = turn.sleep;
+    const chips = (['merged', 'linked', 'pruned', 'synthesized'] as const)
+      .filter((key) => sleep[key] > 0)
+      .map((key) => `${sleep[key]} ${key}`);
+    if (sleep.work_synced > 0) chips.unshift(`${sleep.work_synced} work logged`);
+    const title = sleep.digest
+      ? ['Overnight Sync', ...sleep.sources].join(' · ')
+      : 'Overnight Sleep Log';
 
     return (
       <article className="space-y-2">
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
-          <span className={EYEBROW}>Overnight Sleep Log</span>
+          <span className={EYEBROW}>{title}</span>
           <span className="tabular-nums">{when}</span>
         </div>
 
-        {turn.reply && (
-          <p className="whitespace-pre-wrap break-words text-[14px] leading-relaxed">{turn.reply}</p>
+        {sleep.digest && (
+          <p className="whitespace-pre-wrap break-words leading-relaxed">{sleep.digest}</p>
         )}
 
-        {line && <p className="text-[12px] font-medium tabular-nums text-muted">{line}</p>}
+        {turn.reply && (
+          <p
+            className={`whitespace-pre-wrap break-words text-[14px] leading-relaxed ${sleep.digest ? 'text-muted' : ''}`}
+          >
+            {turn.reply}
+          </p>
+        )}
+
+        {chips.length > 0 && (
+          <ul className="flex flex-wrap gap-1.5">
+            {chips.map((chip) => (
+              <li
+                key={chip}
+                className="liquid-bubble rounded-full px-2.5 py-1 text-[12px] font-medium tabular-nums text-muted"
+              >
+                {chip}
+              </li>
+            ))}
+          </ul>
+        )}
 
         <ReceiptDrawer receipts={turn.receipts} store={store} actions={copyButton} />
       </article>

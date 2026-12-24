@@ -24,6 +24,11 @@ export interface SleepStats {
   linked: number;
   pruned: number;
   synthesized: number;
+  work_synced: number;
+  /** Set when AI work logs were processed that night. */
+  digest: string | null;
+  /** Display names of the assistants the work came from. */
+  sources: string[];
 }
 
 export interface Turn {
@@ -87,6 +92,14 @@ function webFromReceipts(receipts: TurnReceipt[]): Turn['web'] {
   return { title: title || hit.source_url, url: hit.source_url };
 }
 
+const SOURCE_LABELS: Record<string, string> = {
+  gemini: 'Gemini',
+  chatgpt: 'ChatGPT',
+  claude: 'Claude',
+  perplexity: 'Perplexity',
+  other: 'AI',
+};
+
 // Reads the stats the sleep job saved in the event metadata.
 function sleepFromMeta(meta: Record<string, unknown>): SleepStats | null {
   if (meta.kind !== 'sleep_consolidation') return null;
@@ -100,6 +113,13 @@ function sleepFromMeta(meta: Record<string, unknown>): SleepStats | null {
     linked: num('linked'),
     pruned: num('pruned'),
     synthesized: num('synthesized'),
+    work_synced: num('work_synced'),
+    digest: typeof meta.work_digest === 'string' ? meta.work_digest.trim() || null : null,
+    sources: Array.isArray(meta.sources_synced)
+      ? meta.sources_synced
+          .filter((s): s is string => typeof s === 'string')
+          .map((s) => SOURCE_LABELS[s] ?? s)
+      : [],
   };
 }
 

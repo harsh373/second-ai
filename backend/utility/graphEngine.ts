@@ -361,7 +361,7 @@ async function loadConversation(
     `SELECT source, content, metadata FROM raw_events
       WHERE user_id = $1
         AND source IN ('thread', 'voice', 'import', 'assistant')
-        AND COALESCE(metadata->>'kind', '') NOT IN ('override', 'sleep_consolidation')
+        AND COALESCE(metadata->>'kind', '') NOT IN ('override', 'sleep_consolidation', 'mcp_work_log')
       ORDER BY created_at DESC, (source = 'assistant') DESC, id DESC
       LIMIT ${HISTORY_LIMIT}`,
     [userId],

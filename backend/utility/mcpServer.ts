@@ -100,8 +100,10 @@ async function buildContext(userId: string, query: string): Promise<string> {
     );
   };
   const type = (n: ActiveNode): string => n.node_type;
+  const isRule = (n: ActiveNode) =>
+    n.is_pinned || type(n) === 'standing_order' || type(n) === 'rule';
 
-  add('Pinned and standing rules', ordered.filter((n) => n.is_pinned || type(n) === 'standing_order'), 10);
+  add('Pinned and standing rules', ordered.filter(isRule), 10);
   if (query) {
     const seeds = new Set(ranked.top.filter((r) => r.is_seed).map((r) => r.node.id));
     add(`Related to "${clip(query, 80)}"`, ordered.filter((n) => seeds.has(n.id)), 6);
