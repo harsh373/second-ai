@@ -7,8 +7,13 @@ import proactiveRoutes, { proactiveWebhookRouter } from './routes/proactive.rout
 import pushRoutes from './routes/push.routes.js';
 import threadRoutes from './routes/thread.routes.js';
 import { errorHandler } from './utility/errorHandler.js';
+import { mcpRouter } from './utility/mcpServer.js';
 
 const app = express();
+
+// MCP and OAuth discovery go first: they set their own CORS headers, and the MCP
+// handler must read the raw body before express.json() can consume it.
+app.use(mcpRouter);
 
 // The browser sends Origin without a trailing slash, so the allowed value must match exactly.
 const allowedOrigin = env.frontendUrl.replace(/\/+$/, '');

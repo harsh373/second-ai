@@ -37,6 +37,8 @@ const schema = z.object({
   QSTASH_CURRENT_SIGNING_KEY: optionalString,
   QSTASH_NEXT_SIGNING_KEY: optionalString,
   BACKEND_PUBLIC_URL: optionalUrl,
+  // Level 7.1: fallback name for the same value, used by the MCP server.
+  PUBLIC_BACKEND_URL: optionalUrl,
   // Level 6.2: embeddings. All optional: without a key Second falls back to keyword seeds.
   EMBEDDING_PROVIDER: z.preprocess(
     (v) => (typeof v === 'string' ? (v.trim() === '' ? undefined : v.trim().toLowerCase()) : v),
@@ -53,6 +55,14 @@ if (!parsed.success) {
   const problems = parsed.error.issues.map((i) => `  ${i.path.join('.')}: ${i.message}`);
   throw new Error(`Invalid environment variables:\n${problems.join('\n')}`);
 }
+
+// MCP clients and Clerk need one exact public origin, so this always has a value.
+const publicBackendUrl =
+  parsed.data.BACKEND_PUBLIC_URL ??
+  parsed.data.PUBLIC_BACKEND_URL ??
+  (parsed.data.NODE_ENV === 'development'
+    ? `http://localhost:${parsed.data.PORT}`
+    : 'https://backend-eight-delta-95.vercel.app');
 
 export const env = {
   port: parsed.data.PORT,
@@ -74,6 +84,7 @@ export const env = {
   qstashCurrentSigningKey: parsed.data.QSTASH_CURRENT_SIGNING_KEY,
   qstashNextSigningKey: parsed.data.QSTASH_NEXT_SIGNING_KEY,
   backendPublicUrl: parsed.data.BACKEND_PUBLIC_URL,
+  publicBackendUrl,
   embeddingProvider: parsed.data.EMBEDDING_PROVIDER,
   embeddingApiKey: parsed.data.EMBEDDING_API_KEY,
   embeddingModel:
