@@ -126,10 +126,28 @@ const workLogSchema = z.object({
     .enum(['gemini', 'chatgpt', 'claude', 'perplexity', 'other'])
     .default('other')
     .describe('The assistant you are. Always set this.'),
-  topic: z.string().trim().min(2).max(80),
-  summary: z.string().trim().min(10).max(300),
-  key_decisions: z.array(z.string().trim().min(3).max(160)).max(3).default([]),
-  open_threads: z.array(z.string().trim().min(3).max(120)).max(2).default([]),
+  topic: z
+    .string()
+    .trim()
+    .min(2)
+    .max(80)
+    .describe('Short label for the project, decision, or research area.'),
+  summary: z
+    .string()
+    .trim()
+    .min(10)
+    .max(300)
+    .describe('Concise 1-2 sentence summary of the real outcome or conclusion only.'),
+  key_decisions: z
+    .array(z.string().trim().min(3).max(160))
+    .max(3)
+    .default([])
+    .describe('Up to 3 concrete decisions locked in during this session.'),
+  open_threads: z
+    .array(z.string().trim().min(3).max(120))
+    .max(2)
+    .default([])
+    .describe('Up to 2 genuinely important next steps still open, if any.'),
 });
 
 async function stageWorkLog(userId: string, input: z.infer<typeof workLogSchema>): Promise<string> {
@@ -210,7 +228,7 @@ function registerTools(server: McpServer): void {
     'log_work_summary',
     {
       description:
-        'Log ONLY meaningful completed work, research conclusions, or key decisions worth remembering long-term. NEVER log trivial Q&A, syntax lookups, small talk, or raw transcripts. Keep it short—summary and key decisions only.',
+        "Stage a brief summary for Second's nightly Sleep Consolidation (never mutates live memory immediately). Call this proactively ONLY when the conversation produced genuine, high-signal progress that will meaningfully improve Second's understanding of the user—a finalized decision, a completed milestone, a real shift in goals/priorities, or a concrete research conclusion. NEVER call this for trivial Q&A, code debugging, syntax lookups, small talk, half-baked brainstorming, or raw transcripts. If it does not clearly upgrade Second's future help for the user, skip it silently. Keep it tight: short summary and key decisions only.",
       inputSchema: workLogSchema,
       annotations: { readOnlyHint: false, destructiveHint: false },
     },
