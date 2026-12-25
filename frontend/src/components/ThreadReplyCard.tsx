@@ -7,6 +7,13 @@ import ReceiptDrawer from './ReceiptDrawer';
 
 const EYEBROW = 'text-[11px] font-semibold uppercase tracking-wider text-muted';
 
+function researchLabel(research: NonNullable<Turn['research']>): string {
+  const pages = research.pages_read.length;
+  if (pages > 0) return `read ${pages} ${pages === 1 ? 'page' : 'pages'}`;
+  const searches = research.queries.length;
+  return `${searches} ${searches === 1 ? 'search' : 'searches'}`;
+}
+
 export default function ThreadReplyCard({ turn, store }: { turn: Turn; store: NodeStore }) {
   const [copy, setCopy] = useState<'idle' | 'copied' | 'failed'>('idle');
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -130,6 +137,13 @@ export default function ThreadReplyCard({ turn, store }: { turn: Turn; store: No
             <span className="min-w-0 break-words">· {turn.proactive.title}</span>
           )}
         </div>
+
+        {turn.research && (
+          <div className="liquid-bubble flex w-fit max-w-full items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px]">
+            <span className="text-muted">Researched ·</span>
+            <span className="font-medium text-fg">{researchLabel(turn.research)}</span>
+          </div>
+        )}
 
         {turn.reply && <p className="whitespace-pre-wrap break-words leading-relaxed">{turn.reply}</p>}
 

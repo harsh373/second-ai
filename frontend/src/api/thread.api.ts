@@ -40,6 +40,12 @@ export interface WebContext {
   title: string;
 }
 
+export interface AgentResearch {
+  mode: 'deep_agent';
+  queries: string[];
+  pages_read: Array<{ title: string; url: string }>;
+}
+
 export interface ThreadResponse {
   eventId: string;
   assistantEventId: string;
@@ -49,6 +55,7 @@ export interface ThreadResponse {
   receipts: ThreadReceipt[];
   changes: { added: number; updated: number; superseded: number };
   web_context?: WebContext;
+  agent_research?: AgentResearch;
 }
 
 export async function postThread(body: ThreadRequest): Promise<ThreadResponse> {

@@ -12,7 +12,8 @@
     "test:ai": "tsx utility/testDeepSeek.ts",
     "test:loop": "tsx utility/testLoop.ts",
     "test:graph": "tsx utility/testGraph.ts",
-    "test:browser": "tsx utility/testBrowser.ts"
+    "test:browser": "tsx utility/testBrowser.ts",
+    "test:agent": "tsx utility/testAgent.ts"
   },
   "keywords": [],
   "author": "",

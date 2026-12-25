@@ -1,5 +1,6 @@
 import type { Brain, BrainNode, BrainReceipt } from '../api/brain.api';
 import type {
+  AgentResearch,
   HistoryEvent,
   HistoryReceipt,
   ThreadReceipt,
@@ -42,6 +43,8 @@ export interface Turn {
   pushback: string;
   receipts: TurnReceipt[];
   web: { title: string; url: string } | null;
+  /** Set when Second researched the web and read pages for this reply. */
+  research?: AgentResearch | null;
   /** Set when Second started this turn itself, from a scheduled job. */
   proactive: { title: string } | null;
   /** Set for the quiet overnight consolidation log. */
@@ -90,6 +93,15 @@ function webFromReceipts(receipts: TurnReceipt[]): Turn['web'] {
   if (!hit?.source_url) return null;
   const title = hit.signal_summary.slice(WEB_PREFIX.length);
   return { title: title || hit.source_url, url: hit.source_url };
+}
+
+// Older turns have no agent_research, and stored metadata is never trusted blindly.
+function researchFromMeta(value: unknown): AgentResearch | null {
+  if (!value || typeof value !== 'object') return null;
+  const data = value as Partial<AgentResearch>;
+  if (data.mode !== 'deep_agent') return null;
+  if (!Array.isArray(data.queries) || !Array.isArray(data.pages_read)) return null;
+  return { mode: 'deep_agent', queries: data.queries, pages_read: data.pages_read };
 }
 
 const SOURCE_LABELS: Record<string, string> = {
@@ -161,6 +173,7 @@ export function buildTurnsFromEvents(events: Brain['events']): Turn[] {
       pushback,
       receipts,
       web: webFromReceipts(receipts),
+      research: researchFromMeta(meta.agent_research),
       proactive,
       sleep,
     });
@@ -194,6 +207,7 @@ export function turnFromResponse(res: ThreadResponse, content: string): Turn {
     pushback: res.pushback_question ?? '',
     receipts: res.receipts.map(fromThreadReceipt),
     web: res.web_context ? { title: res.web_context.title, url: res.web_context.finalUrl } : null,
+    research: res.agent_research ?? null,
     proactive: null,
     sleep: null,
   };
