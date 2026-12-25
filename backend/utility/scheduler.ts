@@ -111,32 +111,91 @@ export async function setQstashMessageId(jobId: string, messageId: string | null
   );
 }
 
+const DUP_WINDOW_MS = 5 * 60_000;
+const normLabel = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+// Same slot: time of day for daily jobs, weekday and time for weekly, the exact moment otherwise.
+function sameSlot(a: Date, b: Date, recurrence: Recurrence): boolean {
+  const diff = Math.abs(a.getTime() - b.getTime());
+  if (recurrence === 'none') return diff <= DUP_WINDOW_MS;
+  const period = (recurrence === 'daily' ? 1 : 7) * 86_400_000;
+  const offset = diff % period;
+  return Math.min(offset, period - offset) <= DUP_WINDOW_MS;
+}
+
+// A duplicate needs the same kind, recurrence and time slot, AND the same node or the same title.
+// Two different reminders that merely share a time are both kept.
+function isDuplicate(existing: ScheduledJobRow, input: ScheduleJobInput): boolean {
+  const recurrence = input.recurrence ?? 'none';
+  if (existing.recurrence !== recurrence) return false;
+  if (!sameSlot(existing.run_at, input.runAt, recurrence)) return false;
+  const sameNode = Boolean(input.nodeId) && existing.node_id === input.nodeId;
+  return sameNode || normLabel(existing.title) === normLabel(input.title);
+}
+
 export async function scheduleJob(input: ScheduleJobInput): Promise<ScheduledJobRow> {
-  const pending = await pool.query<{ n: number }>(
-    `SELECT COUNT(*)::int AS n FROM scheduled_jobs WHERE user_id = $1 AND status = 'pending'`,
-    [input.userId],
-  );
-  if ((pending.rows[0]?.n ?? 0) >= MAX_PENDING_PER_USER) {
-    throw new Error(`Too many pending scheduled jobs (limit ${MAX_PENDING_PER_USER})`);
+  const client = await pool.connect();
+  const replaced: (string | null)[] = [];
+  let job: ScheduledJobRow;
+
+  try {
+    await client.query('BEGIN');
+    // One insert at a time per user, so two requests cannot both pass the duplicate check.
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`jobs:${input.userId}`]);
+
+    // The nightly job is protected by a unique index and is never replaced here.
+    if (input.kind !== 'sleep_consolidation') {
+      const same = await client.query<ScheduledJobRow>(
+        `SELECT * FROM scheduled_jobs
+          WHERE user_id = $1 AND kind = $2 AND status = 'pending'
+          FOR UPDATE`,
+        [input.userId, input.kind],
+      );
+      for (const old of same.rows.filter((row) => isDuplicate(row, input))) {
+        await client.query(
+          `UPDATE scheduled_jobs SET status = 'cancelled', updated_at = NOW() WHERE id = $1`,
+          [old.id],
+        );
+        replaced.push(old.qstash_message_id);
+        console.info(`scheduler: replacing duplicate job ${old.id} "${old.title}"`);
+      }
+    }
+
+    const pending = await client.query<{ n: number }>(
+      `SELECT COUNT(*)::int AS n FROM scheduled_jobs WHERE user_id = $1 AND status = 'pending'`,
+      [input.userId],
+    );
+    if ((pending.rows[0]?.n ?? 0) >= MAX_PENDING_PER_USER) {
+      throw new Error(`Too many pending scheduled jobs (limit ${MAX_PENDING_PER_USER})`);
+    }
+
+    const { rows } = await client.query<ScheduledJobRow>(
+      `INSERT INTO scheduled_jobs
+          (user_id, node_id, kind, title, instruction, run_at, recurrence, timezone)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       RETURNING *`,
+      [
+        input.userId,
+        input.nodeId ?? null,
+        input.kind,
+        input.title,
+        input.instruction,
+        input.runAt,
+        input.recurrence ?? 'none',
+        input.timezone ?? 'Asia/Kolkata',
+      ],
+    );
+    job = rows[0]!;
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw err;
+  } finally {
+    client.release();
   }
 
-  const { rows } = await pool.query<ScheduledJobRow>(
-    `INSERT INTO scheduled_jobs
-        (user_id, node_id, kind, title, instruction, run_at, recurrence, timezone)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-     RETURNING *`,
-    [
-      input.userId,
-      input.nodeId ?? null,
-      input.kind,
-      input.title,
-      input.instruction,
-      input.runAt,
-      input.recurrence ?? 'none',
-      input.timezone ?? 'Asia/Kolkata',
-    ],
-  );
-  const job = rows[0]!;
+  // Network calls happen after the commit, so no lock waits on QStash.
+  for (const messageId of replaced) await cancelQStashMessage(messageId);
 
   const messageId = await enqueueJobInQStash(job);
   if (messageId) {
@@ -147,7 +206,7 @@ export async function scheduleJob(input: ScheduleJobInput): Promise<ScheduledJob
 }
 
 // Returns false when there is no such pending or running job for this user.
-export async function cancelJob(userId: string, jobId: string): Promise<boolean> {
+export async function cancelScheduledJob(userId: string, jobId: string): Promise<boolean> {
   const { rows } = await pool.query<{ qstash_message_id: string | null }>(
     `UPDATE scheduled_jobs SET status = 'cancelled', updated_at = NOW()
       WHERE id = $1 AND user_id = $2 AND status IN ('pending', 'running')
@@ -158,6 +217,22 @@ export async function cancelJob(userId: string, jobId: string): Promise<boolean>
   if (!row) return false;
   await cancelQStashMessage(row.qstash_message_id);
   return true;
+}
+
+// The name the proactive controller already imports.
+export const cancelJob = cancelScheduledJob;
+
+// Cancels every live job linked to a graph node. Returns how many were cancelled.
+export async function cancelJobsForNode(userId: string, nodeId: string): Promise<number> {
+  const { rows } = await pool.query<{ qstash_message_id: string | null }>(
+    `UPDATE scheduled_jobs SET status = 'cancelled', updated_at = NOW()
+      WHERE user_id = $1 AND node_id = $2 AND status IN ('pending', 'running')
+        AND kind <> 'sleep_consolidation'
+      RETURNING qstash_message_id`,
+    [userId, nodeId],
+  );
+  for (const row of rows) await cancelQStashMessage(row.qstash_message_id);
+  return rows.length;
 }
 
 // The next occurrence strictly in the future. Fixed 24h / 7d steps are exact for India (no DST).

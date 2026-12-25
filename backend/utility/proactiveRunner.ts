@@ -12,6 +12,7 @@ import {
   type ScheduledJobRow,
   setQstashMessageId,
 } from './scheduler.js';
+import { nextSleepRunAt, runSleepConsolidationForUser } from './sleepConsolidation.js';
 
 export type ExecuteResult = {
   status: 'skipped' | 'requeued' | 'completed' | 'failed' | 'retry';
@@ -313,6 +314,56 @@ async function recover(job: ScheduledJobRow, err: unknown): Promise<ExecuteResul
   return { status: permanent ? 'failed' : 'retry' };
 }
 
+// The nightly job never reaches BRIEF_PROMPT or Web Push. A failed night is logged and the
+// next one is still scheduled, so one bad run cannot end the chain.
+async function runSleepJob(job: ScheduledJobRow, force: boolean): Promise<ExecuteResult> {
+  let status: ExecuteResult['status'] = 'completed';
+  try {
+    await runSleepConsolidationForUser(job.user_id, { force });
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    console.error(`proactive: sleep job ${job.id} failed: ${reason}`);
+    status = 'failed';
+  }
+
+  const nextRunAt = nextSleepRunAt();
+  const updated = await pool.query(
+    `UPDATE scheduled_jobs
+        SET status = 'pending', run_at = $2, updated_at = NOW(),
+            last_run_at = CASE WHEN $3::boolean THEN NOW() ELSE last_run_at END
+      WHERE id = $1 AND status = 'running'`,
+    [job.id, nextRunAt, status === 'completed'],
+  );
+  if (updated.rowCount === 0) return { status: 'skipped' };
+
+  await cancelQStashMessage(job.qstash_message_id);
+  const messageId = await enqueueJobInQStash({ id: job.id, run_at: nextRunAt });
+  await setQstashMessageId(job.id, messageId);
+  return { status };
+}
+
+// A job linked to a node must not fire once that node is nuked, superseded or switched off.
+// Returns true when the job was cancelled for that reason.
+async function cancelIfNodeDead(job: ScheduledJobRow): Promise<boolean> {
+  if (!job.node_id) return false;
+  const live = await pool.query(
+    `SELECT 1 FROM graph_nodes
+      WHERE id = $1 AND user_id = $2
+        AND expired_at IS NULL AND valid_until IS NULL AND is_active = TRUE`,
+    [job.node_id, job.user_id],
+  );
+  if ((live.rowCount ?? 0) > 0) return false;
+
+  await pool.query(
+    `UPDATE scheduled_jobs SET status = 'cancelled', updated_at = NOW()
+      WHERE id = $1 AND status = 'running'`,
+    [job.id],
+  );
+  await cancelQStashMessage(job.qstash_message_id);
+  console.info(`proactive: job ${job.id} cancelled, its linked node is no longer active`);
+  return true;
+}
+
 export async function executeScheduledJob(
   jobId: string,
   opts: { force?: boolean } = {},
@@ -326,14 +377,19 @@ export async function executeScheduledJob(
 
   // Far-future job: wake up again later without calling the AI.
   if (claim.kind === 'hop') {
+    // Remove the stored wake-up first, so one job never has two QStash chains.
+    await cancelQStashMessage(job.qstash_message_id);
     const messageId = await enqueueJobInQStash(job);
     if (messageId) await setQstashMessageId(job.id, messageId);
     return { status: 'requeued' };
   }
 
+  if (job.kind === 'sleep_consolidation') return runSleepJob(job, force);
+
   let outcome: { nextRunAt: Date | null } | null;
   let brief: Brief;
   try {
+    if (await cancelIfNodeDead(job)) return { status: 'skipped' };
     const generated = await generateBrief(job);
     brief = generated.brief;
     outcome = await persistRun(job, brief, generated.known);
@@ -344,11 +400,17 @@ export async function executeScheduledJob(
   if (!outcome) return { status: 'skipped' };
 
   // Work after the commit. A failure here never undoes the saved turn.
-  await sendPushToUser(job.user_id, {
-    title: brief.push_title,
-    body: brief.push_body,
-    url: '/',
-  });
+  // A push failure must not stop a recurring job from being re-armed below.
+  try {
+    await sendPushToUser(job.user_id, {
+      title: brief.push_title,
+      body: brief.push_body,
+      url: '/',
+    });
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    console.warn(`proactive: push failed for job ${job.id}: ${reason}`);
+  }
 
   if (outcome.nextRunAt) {
     // A forced run leaves the old wake-up alive: remove it so the job never runs twice.

@@ -5,6 +5,7 @@ import { pool } from '../config/db.js';
 import type { GraphEdge, NodeType, RawEvent, Receipt } from '../models/graph.types.js';
 import { type ActiveNode, expireEdges, NODE_COLUMNS } from '../utility/graphEngine.js';
 import { scoreNodeReality } from '../utility/graphMath.js';
+import { cancelJobsForNode } from '../utility/scheduler.js';
 
 export async function getBrain(req: Request, res: Response): Promise<void> {
   const userId = req.userId!;
@@ -163,6 +164,14 @@ export async function postFeedback(req: Request, res: Response): Promise<void> {
       await logOverride(client, userId, node, reason);
     }
     await client.query('COMMIT');
+
+    // Nuked or switched off: its reminders must stop. The runner checks again before firing.
+    if (node && (action === 'nuke' || (action === 'toggle_active' && !node.is_active))) {
+      await cancelJobsForNode(userId, nodeId).catch((err: unknown) => {
+        const why = err instanceof Error ? err.message : String(err);
+        console.warn(`brain: could not cancel jobs for node ${nodeId}: ${why}`);
+      });
+    }
 
     if (!node) {
       res.status(404).json({ error: 'Node not found' });
